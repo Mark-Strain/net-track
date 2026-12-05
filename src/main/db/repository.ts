@@ -29,7 +29,11 @@ import {
 import { normalizeMonthKey } from '../../shared/currency'
 import { computeDealEndDate, computeDealLengthMonths } from '../../shared/calculations'
 import { migrateLegacyPropertyAccounts, withTransaction } from './connection'
-import { hashPinCode, isWindowsHelloSupportedPlatform, verifyPinCode } from '../services/security'
+import {
+  hashPinCodeAsync,
+  isWindowsHelloSupportedPlatform,
+  verifyPinCodeAsync
+} from '../services/security'
 import { performRollingAutoBackup } from '../services/autoBackup'
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -396,7 +400,7 @@ export class NetTrackRepository {
     return this.getState()
   }
 
-  setPinLock(pin: string, currentPin?: string): PinResult {
+  async setPinLock(pin: string, currentPin?: string): Promise<PinResult> {
     const trimmed = pin.trim()
     if (trimmed.length < 4 || trimmed.length > 16) {
       return { success: false, error: 'PIN must be between 4 and 16 characters.' }
@@ -407,12 +411,12 @@ export class NetTrackRepository {
     const existingHash = raw.get('pin_hash') ?? ''
 
     if (existingSalt && existingHash) {
-      if (!currentPin || !verifyPinCode(currentPin, existingSalt, existingHash)) {
+      if (!currentPin || !(await verifyPinCodeAsync(currentPin, existingSalt, existingHash))) {
         return { success: false, error: 'Current PIN is incorrect.' }
       }
     }
 
-    const { saltHex, hashHex } = hashPinCode(trimmed)
+    const { saltHex, hashHex } = await hashPinCodeAsync(trimmed)
     withTransaction(this.db, () => {
       const stmt = this.db.prepare(
         `INSERT INTO settings (key, value) VALUES (?, ?)
@@ -425,20 +429,20 @@ export class NetTrackRepository {
     return { success: true, state: this.getState() }
   }
 
-  verifyPinLock(pin: string): boolean {
+  async verifyPinLock(pin: string): Promise<boolean> {
     const raw = this.getRawSettingsMap()
     const salt = raw.get('pin_salt') ?? ''
     const hash = raw.get('pin_hash') ?? ''
     if (!salt || !hash) return true
-    return verifyPinCode(pin, salt, hash)
+    return verifyPinCodeAsync(pin, salt, hash)
   }
 
-  clearPinLock(currentPin: string): PinResult {
+  async clearPinLock(currentPin: string): Promise<PinResult> {
     const raw = this.getRawSettingsMap()
     const salt = raw.get('pin_salt') ?? ''
     const hash = raw.get('pin_hash') ?? ''
     if (salt && hash) {
-      if (!verifyPinCode(currentPin, salt, hash)) {
+      if (!(await verifyPinCodeAsync(currentPin, salt, hash))) {
         return { success: false, error: 'Incorrect PIN.' }
       }
     }

@@ -5,6 +5,7 @@ import {
   CreateAccountInput,
   CreateMilestoneInput,
   CreatePropertyInput,
+  LockStatusPayload,
   OwnerFilter,
   SaveMonthlySnapshotInput,
   UpdateAccountInput,
@@ -34,6 +35,7 @@ import { SettingsPage } from './pages/SettingsPage'
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppStatePayload | null>(null)
+  const [lockMeta, setLockMeta] = useState<LockStatusPayload | null>(null)
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard')
   const [checkInMonth, setCheckInMonth] = useState<string>(() => getCurrentFirstOfMonth())
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null)
@@ -43,38 +45,64 @@ export const App: React.FC = () => {
   const [isLocked, setIsLocked] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
 
-  const initialLockCheckedRef = useRef(false)
   const currentMonthKey = useMemo(() => getCurrentFirstOfMonth(), [])
 
   const refreshState = useCallback(async () => {
     try {
       const next = await window.api.getState()
       setState(next)
-      if (!initialLockCheckedRef.current) {
-        initialLockCheckedRef.current = true
-        if (next.settings.hasPinLock) {
-          setIsLocked(true)
-        }
-      }
+      setLockMeta({
+        isLocked: false,
+        hasPinLock: next.settings.hasPinLock,
+        windowsHelloAvailable: next.windowsHelloAvailable,
+        windowsHelloEnabled: next.settings.windowsHelloEnabled,
+        theme: next.settings.theme
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     }
   }, [])
 
   useEffect(() => {
-    refreshState()
+    let active = true
+    ;(async () => {
+      try {
+        const status = await window.api.getLockStatus()
+        if (!active) return
+        setLockMeta(status)
+        setIsLocked(status.isLocked)
+        if (!status.isLocked) {
+          await refreshState()
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : String(err))
+        }
+      }
+    })()
+    return () => {
+      active = false
+    }
   }, [refreshState])
 
   // Apply dark/light class to document root
+  const activeTheme = state?.settings.theme ?? lockMeta?.theme
   useEffect(() => {
-    if (!state) return
+    if (!activeTheme) return
     const root = document.documentElement
-    if (state.settings.theme === 'dark') {
+    if (activeTheme === 'dark') {
       root.classList.add('dark')
     } else {
       root.classList.remove('dark')
     }
-  }, [state?.settings.theme])
+  }, [activeTheme])
+
+  const lockNow = useCallback(async () => {
+    if (!(state?.settings.hasPinLock ?? lockMeta?.hasPinLock)) return
+    await window.api.lockApp()
+    setIsLocked(true)
+    setState(null)
+  }, [state?.settings.hasPinLock, lockMeta?.hasPinLock])
 
   const handleUpdateSettings = useCallback(async (partial: Partial<AppSettings>) => {
     const next = await window.api.updateSettings(partial)
@@ -91,7 +119,7 @@ export const App: React.FC = () => {
 
   // Keyboard shortcuts: Ctrl+Shift+H (Toggle Privacy Mode) & Ctrl+Shift+L (Lock App)
   useEffect(() => {
-    if (!state) return
+    if (!state || isLocked) return
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
       if (!mod || !e.shiftKey) return
@@ -101,12 +129,12 @@ export const App: React.FC = () => {
         handleUpdateSettings({ privacyMode: !state.settings.privacyMode })
       } else if (key === 'l' && state.settings.hasPinLock) {
         e.preventDefault()
-        setIsLocked(true)
+        lockNow()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [state, handleUpdateSettings])
+  }, [state, isLocked, handleUpdateSettings, lockNow])
 
   // Idle auto-lock timer when configured
   useEffect(() => {
@@ -114,11 +142,15 @@ export const App: React.FC = () => {
       return
     }
     const timeoutMs = state.settings.autoLockMinutes * 60 * 1000
-    let timerId = window.setTimeout(() => setIsLocked(true), timeoutMs)
+    let timerId = window.setTimeout(() => {
+      lockNow()
+    }, timeoutMs)
 
     const resetTimer = () => {
       window.clearTimeout(timerId)
-      timerId = window.setTimeout(() => setIsLocked(true), timeoutMs)
+      timerId = window.setTimeout(() => {
+        lockNow()
+      }, timeoutMs)
     }
 
     window.addEventListener('mousemove', resetTimer)
@@ -131,7 +163,7 @@ export const App: React.FC = () => {
       window.removeEventListener('keydown', resetTimer)
       window.removeEventListener('mousedown', resetTimer)
     }
-  }, [state?.settings.hasPinLock, state?.settings.autoLockMinutes, isLocked, state])
+  }, [state?.settings.hasPinLock, state?.settings.autoLockMinutes, isLocked, state, lockNow])
 
   const summaries = useMemo(() => {
     if (!state) return []
@@ -257,21 +289,28 @@ export const App: React.FC = () => {
     )
   }
 
+  if (isLocked && (state?.settings.hasPinLock || lockMeta?.hasPinLock)) {
+    return (
+      <LockScreen
+        windowsHelloAvailable={
+          state?.windowsHelloAvailable ?? lockMeta?.windowsHelloAvailable ?? false
+        }
+        windowsHelloEnabled={
+          state?.settings.windowsHelloEnabled ?? lockMeta?.windowsHelloEnabled ?? false
+        }
+        onUnlocked={() => {
+          setIsLocked(false)
+          refreshState()
+        }}
+      />
+    )
+  }
+
   if (!state) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-400 text-sm">
         Loading your NetTrack database...
       </div>
-    )
-  }
-
-  if (isLocked && state.settings.hasPinLock) {
-    return (
-      <LockScreen
-        windowsHelloAvailable={state.windowsHelloAvailable}
-        windowsHelloEnabled={state.settings.windowsHelloEnabled}
-        onUnlocked={() => setIsLocked(false)}
-      />
     )
   }
 
@@ -329,7 +368,7 @@ export const App: React.FC = () => {
         milestoneCount={state.milestones.length}
         settings={state.settings}
         onUpdateSettings={handleUpdateSettings}
-        onLockApp={() => setIsLocked(true)}
+        onLockApp={lockNow}
       />
 
       <main className="flex-1 overflow-y-auto">
@@ -487,7 +526,7 @@ export const App: React.FC = () => {
             onStateReplaced={refreshState}
             onLoadDemoData={handleLoadDemoData}
             onClearAllData={handleClearAllData}
-            onLockNow={() => setIsLocked(true)}
+            onLockNow={lockNow}
           />
         )}
       </main>

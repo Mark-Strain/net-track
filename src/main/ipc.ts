@@ -10,7 +10,10 @@ import {
   serializeStateToCsv,
   serializeStateToJson
 } from './services/importExport'
-import { promptWindowsHelloVerification } from './services/security'
+import {
+  isWindowsHelloSupportedPlatform,
+  promptWindowsHelloVerification
+} from './services/security'
 import {
   AppSettings,
   CreateAccountInput,
@@ -18,6 +21,7 @@ import {
   CreatePropertyInput,
   ExportResult,
   ImportResult,
+  LockStatusPayload,
   SaveMonthlySnapshotInput,
   UpdateAccountInput,
   UpdateMilestoneInput,
@@ -30,67 +34,123 @@ export function registerIpcHandlers(
   repo: NetTrackRepository,
   getMainWindow: () => BrowserWindow | null
 ): void {
-  ipcMain.handle('nettrack:getState', () => repo.getState())
+  let isSessionLocked = repo.getSettings().hasPinLock
+  let failedPinAttempts = 0
+  let pinLockoutUntil = 0
 
-  ipcMain.handle('nettrack:createAccount', (_event, input: CreateAccountInput) =>
-    repo.createAccount(input)
-  )
+  const assertUnlocked = () => {
+    if (isSessionLocked && repo.getSettings().hasPinLock) {
+      throw new Error('NetTrack is locked.')
+    }
+  }
 
-  ipcMain.handle('nettrack:updateAccount', (_event, input: UpdateAccountInput) =>
-    repo.updateAccount(input)
-  )
+  ipcMain.handle('nettrack:getLockStatus', (): LockStatusPayload => {
+    const settings = repo.getSettings()
+    if (!settings.hasPinLock) {
+      isSessionLocked = false
+    }
+    return {
+      isLocked: isSessionLocked && settings.hasPinLock,
+      hasPinLock: settings.hasPinLock,
+      windowsHelloAvailable: isWindowsHelloSupportedPlatform(),
+      windowsHelloEnabled: settings.windowsHelloEnabled,
+      theme: settings.theme
+    }
+  })
 
-  ipcMain.handle('nettrack:deleteAccount', (_event, id: string) => repo.deleteAccount(id))
+  ipcMain.handle('nettrack:lockApp', () => {
+    if (repo.getSettings().hasPinLock) {
+      isSessionLocked = true
+    }
+  })
 
-  ipcMain.handle('nettrack:reorderAccounts', (_event, orderedIds: string[]) =>
-    repo.reorderAccounts(orderedIds)
-  )
+  ipcMain.handle('nettrack:getState', () => {
+    assertUnlocked()
+    return repo.getState()
+  })
 
-  ipcMain.handle('nettrack:createProperty', (_event, input: CreatePropertyInput) =>
-    repo.createProperty(input)
-  )
+  ipcMain.handle('nettrack:createAccount', (_event, input: CreateAccountInput) => {
+    assertUnlocked()
+    return repo.createAccount(input)
+  })
 
-  ipcMain.handle('nettrack:updateProperty', (_event, input: UpdatePropertyInput) =>
-    repo.updateProperty(input)
-  )
+  ipcMain.handle('nettrack:updateAccount', (_event, input: UpdateAccountInput) => {
+    assertUnlocked()
+    return repo.updateAccount(input)
+  })
 
-  ipcMain.handle('nettrack:deleteProperty', (_event, id: string) => repo.deleteProperty(id))
+  ipcMain.handle('nettrack:deleteAccount', (_event, id: string) => {
+    assertUnlocked()
+    return repo.deleteAccount(id)
+  })
 
-  ipcMain.handle('nettrack:reorderProperties', (_event, orderedIds: string[]) =>
-    repo.reorderProperties(orderedIds)
-  )
+  ipcMain.handle('nettrack:reorderAccounts', (_event, orderedIds: string[]) => {
+    assertUnlocked()
+    return repo.reorderAccounts(orderedIds)
+  })
 
-  ipcMain.handle('nettrack:saveMonthlySnapshot', (_event, input: SaveMonthlySnapshotInput) =>
-    repo.saveMonthlySnapshot(input)
-  )
+  ipcMain.handle('nettrack:createProperty', (_event, input: CreatePropertyInput) => {
+    assertUnlocked()
+    return repo.createProperty(input)
+  })
 
-  ipcMain.handle('nettrack:upsertSingleBalance', (_event, input: UpsertSingleBalanceInput) =>
-    repo.upsertSingleBalance(input)
-  )
+  ipcMain.handle('nettrack:updateProperty', (_event, input: UpdatePropertyInput) => {
+    assertUnlocked()
+    return repo.updateProperty(input)
+  })
 
-  ipcMain.handle('nettrack:deleteMonthlySnapshot', (_event, month: string) =>
-    repo.deleteMonthlySnapshot(month)
-  )
+  ipcMain.handle('nettrack:deleteProperty', (_event, id: string) => {
+    assertUnlocked()
+    return repo.deleteProperty(id)
+  })
 
-  ipcMain.handle('nettrack:createMilestone', (_event, input: CreateMilestoneInput) =>
-    repo.createMilestone(input)
-  )
+  ipcMain.handle('nettrack:reorderProperties', (_event, orderedIds: string[]) => {
+    assertUnlocked()
+    return repo.reorderProperties(orderedIds)
+  })
 
-  ipcMain.handle('nettrack:updateMilestone', (_event, input: UpdateMilestoneInput) =>
-    repo.updateMilestone(input)
-  )
+  ipcMain.handle('nettrack:saveMonthlySnapshot', (_event, input: SaveMonthlySnapshotInput) => {
+    assertUnlocked()
+    return repo.saveMonthlySnapshot(input)
+  })
 
-  ipcMain.handle('nettrack:deleteMilestone', (_event, id: string) => repo.deleteMilestone(id))
+  ipcMain.handle('nettrack:upsertSingleBalance', (_event, input: UpsertSingleBalanceInput) => {
+    assertUnlocked()
+    return repo.upsertSingleBalance(input)
+  })
 
-  ipcMain.handle('nettrack:upsertTaxYearAllowance', (_event, input: UpsertTaxYearAllowanceInput) =>
-    repo.upsertTaxYearAllowance(input)
-  )
+  ipcMain.handle('nettrack:deleteMonthlySnapshot', (_event, month: string) => {
+    assertUnlocked()
+    return repo.deleteMonthlySnapshot(month)
+  })
 
-  ipcMain.handle('nettrack:updateSettings', (_event, partial: Partial<AppSettings>) =>
-    repo.updateSettings(partial)
-  )
+  ipcMain.handle('nettrack:createMilestone', (_event, input: CreateMilestoneInput) => {
+    assertUnlocked()
+    return repo.createMilestone(input)
+  })
+
+  ipcMain.handle('nettrack:updateMilestone', (_event, input: UpdateMilestoneInput) => {
+    assertUnlocked()
+    return repo.updateMilestone(input)
+  })
+
+  ipcMain.handle('nettrack:deleteMilestone', (_event, id: string) => {
+    assertUnlocked()
+    return repo.deleteMilestone(id)
+  })
+
+  ipcMain.handle('nettrack:upsertTaxYearAllowance', (_event, input: UpsertTaxYearAllowanceInput) => {
+    assertUnlocked()
+    return repo.upsertTaxYearAllowance(input)
+  })
+
+  ipcMain.handle('nettrack:updateSettings', (_event, partial: Partial<AppSettings>) => {
+    assertUnlocked()
+    return repo.updateSettings(partial)
+  })
 
   ipcMain.handle('nettrack:chooseBackupFolder', async () => {
+    assertUnlocked()
     const win = getMainWindow()
     const res = await dialog.showOpenDialog(win ?? undefined!, {
       title: 'Choose Automatic Rolling Backup Folder',
@@ -109,6 +169,7 @@ export function registerIpcHandlers(
   })
 
   ipcMain.handle('nettrack:openBackupFolder', async () => {
+    assertUnlocked()
     const folder = repo.getEffectiveBackupDir()
     if (folder) {
       mkdirSync(folder, { recursive: true })
@@ -116,39 +177,92 @@ export function registerIpcHandlers(
     }
   })
 
-  ipcMain.handle('nettrack:runAutoBackupNow', () => repo.runAutoBackupIfEnabled(true))
+  ipcMain.handle('nettrack:runAutoBackupNow', () => {
+    assertUnlocked()
+    return repo.runAutoBackupIfEnabled(true)
+  })
 
-  ipcMain.handle('nettrack:setPinLock', (_event, pin: string, currentPin?: string) =>
-    repo.setPinLock(pin, currentPin)
-  )
+  ipcMain.handle('nettrack:setPinLock', async (_event, pin: string, currentPin?: string) => {
+    assertUnlocked()
+    return repo.setPinLock(pin, currentPin)
+  })
 
-  ipcMain.handle('nettrack:clearPinLock', (_event, currentPin: string) =>
-    repo.clearPinLock(currentPin)
-  )
+  ipcMain.handle('nettrack:clearPinLock', async (_event, currentPin: string) => {
+    assertUnlocked()
+    const res = await repo.clearPinLock(currentPin)
+    if (res.success) {
+      isSessionLocked = false
+      failedPinAttempts = 0
+      pinLockoutUntil = 0
+    }
+    return res
+  })
 
-  ipcMain.handle('nettrack:verifyPinLock', (_event, pin: string) => {
-    const valid = repo.verifyPinLock(pin)
-    return { valid, error: valid ? undefined : 'Incorrect PIN. Please try again.' }
+  ipcMain.handle('nettrack:verifyPinLock', async (_event, pin: string) => {
+    const now = Date.now()
+    if (now < pinLockoutUntil) {
+      const waitSecs = Math.max(1, Math.ceil((pinLockoutUntil - now) / 1000))
+      return {
+        valid: false,
+        error: `Too many incorrect PIN attempts. Try again in ${waitSecs} seconds.`
+      }
+    }
+
+    const valid = await repo.verifyPinLock(pin)
+    if (valid) {
+      isSessionLocked = false
+      failedPinAttempts = 0
+      pinLockoutUntil = 0
+      return { valid: true }
+    }
+
+    failedPinAttempts += 1
+    if (failedPinAttempts >= 5) {
+      const lockoutSeconds = failedPinAttempts >= 10 ? 60 : 30
+      pinLockoutUntil = Date.now() + lockoutSeconds * 1000
+      return {
+        valid: false,
+        error: `Too many incorrect PIN attempts. Try again in ${lockoutSeconds} seconds.`
+      }
+    }
+
+    return { valid: false, error: 'Incorrect PIN. Please try again.' }
   })
 
   ipcMain.handle('nettrack:verifyWindowsHello', async () => {
-    return promptWindowsHelloVerification()
+    const settings = repo.getSettings()
+    if (!settings.hasPinLock || !settings.windowsHelloEnabled) {
+      return { verified: false, error: 'Windows Hello unlock is not enabled.' }
+    }
+    const res = await promptWindowsHelloVerification()
+    if (res.verified) {
+      isSessionLocked = false
+      failedPinAttempts = 0
+      pinLockoutUntil = 0
+    }
+    return res
   })
 
   ipcMain.handle('nettrack:loadDemoData', () => {
+    assertUnlocked()
     const demo = buildDemoDataset(new Date())
     return repo.replaceWithBackup(demo)
   })
 
-  ipcMain.handle('nettrack:clearAllData', () => repo.clearAllData())
+  ipcMain.handle('nettrack:clearAllData', () => {
+    assertUnlocked()
+    return repo.clearAllData()
+  })
 
   ipcMain.handle('nettrack:openDataFolder', async () => {
+    assertUnlocked()
     const folder = dirname(repo.getDatabasePath())
     await shell.openPath(folder)
   })
 
   ipcMain.handle('nettrack:exportJsonBackup', async (): Promise<ExportResult> => {
     try {
+      assertUnlocked()
       const win = getMainWindow()
       const today = new Date().toISOString().slice(0, 10)
       const res = await dialog.showSaveDialog(win ?? undefined!, {
@@ -172,6 +286,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle('nettrack:importJsonBackup', async (): Promise<ImportResult> => {
     try {
+      assertUnlocked()
       const win = getMainWindow()
       const res = await dialog.showOpenDialog(win ?? undefined!, {
         title: 'Restore NetTrack JSON Backup',
@@ -203,6 +318,7 @@ export function registerIpcHandlers(
     'nettrack:exportCsv',
     async (_event, mode: 'wide' | 'long'): Promise<ExportResult> => {
       try {
+        assertUnlocked()
         const win = getMainWindow()
         const today = new Date().toISOString().slice(0, 10)
         const suffix = mode === 'wide' ? 'matrix' : 'ledger'
@@ -228,6 +344,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle('nettrack:exportCsvTemplate', async (): Promise<ExportResult> => {
     try {
+      assertUnlocked()
       const win = getMainWindow()
       const res = await dialog.showSaveDialog(win ?? undefined!, {
         title: 'Save CSV Import Template',
@@ -249,6 +366,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle('nettrack:importCsv', async (): Promise<ImportResult> => {
     try {
+      assertUnlocked()
       const win = getMainWindow()
       const res = await dialog.showOpenDialog(win ?? undefined!, {
         title: 'Import Balances from CSV',

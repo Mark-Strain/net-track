@@ -345,6 +345,14 @@ export interface ImportResult {
   state?: AppStatePayload
 }
 
+export interface LockStatusPayload {
+  isLocked: boolean
+  hasPinLock: boolean
+  windowsHelloAvailable: boolean
+  windowsHelloEnabled: boolean
+  theme: 'dark' | 'light'
+}
+
 export interface PinResult {
   success: boolean
   error?: string
@@ -352,6 +360,8 @@ export interface PinResult {
 }
 
 export interface NetTrackApi {
+  getLockStatus: () => Promise<LockStatusPayload>
+  lockApp: () => Promise<void>
   getState: () => Promise<AppStatePayload>
   createAccount: (input: CreateAccountInput) => Promise<AppStatePayload>
   updateAccount: (input: UpdateAccountInput) => Promise<AppStatePayload>

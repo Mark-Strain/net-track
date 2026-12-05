@@ -14,7 +14,7 @@ import {
 } from '../src/main/services/importExport'
 
 describe('SQLite Repository, Milestones, Security & Rolling Backups', () => {
-  it('performs account CRUD, single-cell upserts, milestone CRUD, and PIN lock hashing', () => {
+  it('performs account CRUD, single-cell upserts, milestone CRUD, and PIN lock hashing', async () => {
     const db = openSqliteDatabase(':memory:')
     const repo = new NetTrackRepository(db, ':memory:')
 
@@ -85,13 +85,13 @@ describe('SQLite Repository, Milestones, Security & Rolling Backups', () => {
 
     // PIN Lock lifecycle
     expect(state.settings.hasPinLock).toBe(false)
-    const pinRes = repo.setPinLock('2468')
+    const pinRes = await repo.setPinLock('2468')
     expect(pinRes.success).toBe(true)
     expect(pinRes.state?.settings.hasPinLock).toBe(true)
-    expect(repo.verifyPinLock('0000')).toBe(false)
-    expect(repo.verifyPinLock('2468')).toBe(true)
-    expect(repo.clearPinLock('wrong').success).toBe(false)
-    expect(repo.clearPinLock('2468').success).toBe(true)
+    expect(await repo.verifyPinLock('0000')).toBe(false)
+    expect(await repo.verifyPinLock('2468')).toBe(true)
+    expect((await repo.clearPinLock('wrong')).success).toBe(false)
+    expect((await repo.clearPinLock('2468')).success).toBe(true)
     expect(repo.getSettings().hasPinLock).toBe(false)
 
     db.close()

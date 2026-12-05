@@ -1,10 +1,25 @@
-import { randomBytes, scryptSync, timingSafeEqual } from 'crypto'
+import { randomBytes, scrypt, scryptSync, timingSafeEqual } from 'crypto'
 import { execFile } from 'child_process'
+import { promisify } from 'util'
+
+const scryptAsync = promisify(scrypt)
 
 export function hashPinCode(pin: string): { saltHex: string; hashHex: string } {
   const normalized = pin.trim()
   const salt = randomBytes(16)
   const derived = scryptSync(normalized, salt, 64)
+  return {
+    saltHex: salt.toString('hex'),
+    hashHex: derived.toString('hex')
+  }
+}
+
+export async function hashPinCodeAsync(
+  pin: string
+): Promise<{ saltHex: string; hashHex: string }> {
+  const normalized = pin.trim()
+  const salt = randomBytes(16)
+  const derived = (await scryptAsync(normalized, salt, 64)) as Buffer
   return {
     saltHex: salt.toString('hex'),
     hashHex: derived.toString('hex')
@@ -17,6 +32,23 @@ export function verifyPinCode(pin: string, saltHex: string, hashHex: string): bo
     const salt = Buffer.from(saltHex, 'hex')
     const expected = Buffer.from(hashHex, 'hex')
     const actual = scryptSync(pin.trim(), salt, expected.length)
+    if (actual.length !== expected.length) return false
+    return timingSafeEqual(actual, expected)
+  } catch {
+    return false
+  }
+}
+
+export async function verifyPinCodeAsync(
+  pin: string,
+  saltHex: string,
+  hashHex: string
+): Promise<boolean> {
+  if (!saltHex || !hashHex) return false
+  try {
+    const salt = Buffer.from(saltHex, 'hex')
+    const expected = Buffer.from(hashHex, 'hex')
+    const actual = (await scryptAsync(pin.trim(), salt, expected.length)) as Buffer
     if (actual.length !== expected.length) return false
     return timingSafeEqual(actual, expected)
   } catch {
