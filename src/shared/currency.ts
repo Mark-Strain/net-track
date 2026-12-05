@@ -252,6 +252,25 @@ export function shiftMonth(monthKey: string, deltaMonths: number): string {
   return `${String(newYear).padStart(4, '0')}-${String(newMonth).padStart(2, '0')}-01`
 }
 
+const monthShortFormatter = new Intl.DateTimeFormat('en-GB', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
+const monthLongFormatter = new Intl.DateTimeFormat('en-GB', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
+const firstOfMonthFormatter = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
 export function formatMonthLabel(
   monthKey: string,
   style: 'short' | 'long' | 'firstOfMonth' = 'short'
@@ -261,23 +280,10 @@ export function formatMonthLabel(
   const [yearStr, monthStr] = normalized.split('-')
   const date = new Date(Date.UTC(Number(yearStr), Number(monthStr) - 1, 1))
   if (style === 'firstOfMonth') {
-    return new Intl.DateTimeFormat('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      timeZone: 'UTC'
-    }).format(date)
+    return firstOfMonthFormatter.format(date)
   }
   if (style === 'long') {
-    return new Intl.DateTimeFormat('en-GB', {
-      month: 'long',
-      year: 'numeric',
-      timeZone: 'UTC'
-    }).format(date)
+    return monthLongFormatter.format(date)
   }
-  return new Intl.DateTimeFormat('en-GB', {
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC'
-  }).format(date)
+  return monthShortFormatter.format(date)
 }

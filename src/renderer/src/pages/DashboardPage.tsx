@@ -40,6 +40,7 @@ import {
   AppSettings,
   Milestone,
   MonthlySnapshot,
+  MonthlySummary,
   OwnerFilter,
   PeriodComparison,
   Property,
@@ -71,6 +72,7 @@ interface DashboardPageProps {
   properties: Property[]
   snapshots: MonthlySnapshot[]
   balances: AccountBalance[]
+  ownerTotalSummaries?: MonthlySummary[]
   milestones: Milestone[]
   taxYearAllowances: TaxYearAllowance[]
   wealthLens: WealthLens
@@ -133,6 +135,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   properties,
   snapshots,
   balances,
+  ownerTotalSummaries: precomputedOwnerTotalSummaries,
   milestones,
   taxYearAllowances,
   wealthLens,
@@ -171,25 +174,32 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   )
 
   // Scoped summaries for active Wealth Lens + Household Owner filter
-  const scopedData = useMemo(
-    () => applyScopeFilters(accounts, balances, { wealthLens, ownerFilter }),
-    [accounts, balances, wealthLens, ownerFilter]
-  )
-
-  const summaries = useMemo(
-    () => buildMonthlySummaries(scopedData.accounts, snapshots, scopedData.balances),
-    [scopedData, snapshots]
-  )
+  const summaries = useMemo(() => {
+    if (wealthLens === 'total' && precomputedOwnerTotalSummaries) {
+      return precomputedOwnerTotalSummaries
+    }
+    const scopedData = applyScopeFilters(accounts, balances, { wealthLens, ownerFilter })
+    return buildMonthlySummaries(scopedData.accounts, snapshots, scopedData.balances)
+  }, [accounts, balances, snapshots, wealthLens, ownerFilter, precomputedOwnerTotalSummaries])
 
   // Owner-scoped total summaries (so Home Equity, Allowances, Runway & FSCS stay accurate under Liquid lens)
   const ownerTotalSummaries = useMemo(() => {
+    if (precomputedOwnerTotalSummaries) return precomputedOwnerTotalSummaries
     if (wealthLens === 'total') return summaries
     const ownerOnly = applyScopeFilters(accounts, balances, {
       wealthLens: 'total',
       ownerFilter
     })
     return buildMonthlySummaries(ownerOnly.accounts, snapshots, ownerOnly.balances)
-  }, [accounts, balances, snapshots, wealthLens, ownerFilter, summaries])
+  }, [
+    accounts,
+    balances,
+    snapshots,
+    wealthLens,
+    ownerFilter,
+    summaries,
+    precomputedOwnerTotalSummaries
+  ])
 
   const activeSummary = useMemo(() => {
     if (summaries.length === 0) return null
@@ -333,6 +343,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         netWorthDeltaPercent: s.netWorthDeltaPercent
       })),
     [filteredChartSummaries]
+  )
+
+  const barChartData = useMemo(
+    () => chartData.filter((d) => d.netWorthDeltaPence !== null),
+    [chartData]
   )
 
   // Relevant milestone reference lines that fit cleanly within the chart's scale
@@ -1030,7 +1045,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={chartData.filter((d) => d.netWorthDeltaPence !== null)}
+                data={barChartData}
                 margin={{ top: 8, right: 8, left: 4, bottom: 0 }}
               >
                 <CartesianGrid
@@ -1082,9 +1097,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                   }}
                 />
                 <Bar dataKey="deltaPounds" radius={[6, 6, 0, 0]}>
-                  {chartData
-                    .filter((d) => d.netWorthDeltaPence !== null)
-                    .map((entry) => (
+                  {barChartData.map((entry) => (
                       <Cell
                         key={entry.month}
                         fill={(entry.netWorthDeltaPence ?? 0) >= 0 ? '#10b981' : '#f43f5e'}

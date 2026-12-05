@@ -221,6 +221,14 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
     [assetAccounts, propertyEntryAccounts, liabilityAccounts]
   )
 
+  const evaluatedByAccountId = useMemo(() => {
+    const map = new Map<string, { pence: number | null; isExpression: boolean }>()
+    for (const acc of orderedEntryAccounts) {
+      map.set(acc.id, evaluateGBPExpression(inputs[acc.id] ?? ''))
+    }
+    return map
+  }, [orderedEntryAccounts, inputs])
+
   // Compute live projected totals
   const livePreview = useMemo(() => {
     let assetsPence = 0
@@ -228,7 +236,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
     let filledCount = 0
 
     for (const acc of orderedEntryAccounts) {
-      const parsed = parseGBPToPence(inputs[acc.id] ?? '')
+      const parsed = evaluatedByAccountId.get(acc.id)?.pence ?? null
       if (parsed !== null) {
         filledCount++
         if (!acc.excludeFromDashboard) {
@@ -251,7 +259,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
       deltaPercent,
       filledCount
     }
-  }, [orderedEntryAccounts, inputs, previousSummary])
+  }, [orderedEntryAccounts, evaluatedByAccountId, previousSummary])
 
   // Typo & Anomaly Guardrails
   const allAnomalies = useMemo(
@@ -409,7 +417,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   ) => {
     const prevPence = previousBalanceMap.get(acc.id) ?? null
     const rawVal = inputs[acc.id] ?? ''
-    const evaluated = evaluateGBPExpression(rawVal)
+    const evaluated = evaluatedByAccountId.get(acc.id) ?? evaluateGBPExpression(rawVal)
     const parsedPence = evaluated.pence
     const hasNote = (rowNotes[acc.id] ?? '').trim().length > 0
     const isNoteOpen = Boolean(openNoteRows[acc.id])
@@ -748,10 +756,10 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
         <div className="divide-y divide-slate-200 dark:divide-slate-800">
           {propertyEntryGroups.map(({ property, assetAccount, mortgageAccount }) => {
             const valPence = assetAccount
-              ? (parseGBPToPence(inputs[assetAccount.id] ?? '') ?? 0)
+              ? (evaluatedByAccountId.get(assetAccount.id)?.pence ?? 0)
               : 0
             const mortPence = mortgageAccount
-              ? (parseGBPToPence(inputs[mortgageAccount.id] ?? '') ?? 0)
+              ? (evaluatedByAccountId.get(mortgageAccount.id)?.pence ?? 0)
               : 0
             const liveEquity = valPence - mortPence
             const liveLtv = valPence > 0 ? (mortPence / valPence) * 100 : null

@@ -212,8 +212,24 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
     [selectedProperty]
   )
 
-  // Latest valuation + mortgage snapshot per property for left list cards
+  // Latest valuation + mortgage snapshot per property for left list cards (single O(B) pass)
   const latestByPropertyId = useMemo(() => {
+    const balancesByAccount = new Map<string, Map<string, number>>()
+    const latestMonthByAccount = new Map<string, string>()
+
+    for (const b of balances) {
+      let accMap = balancesByAccount.get(b.accountId)
+      if (!accMap) {
+        accMap = new Map()
+        balancesByAccount.set(b.accountId, accMap)
+      }
+      accMap.set(b.month, b.amountPence)
+      const prevMax = latestMonthByAccount.get(b.accountId)
+      if (!prevMax || b.month > prevMax) {
+        latestMonthByAccount.set(b.accountId, b.month)
+      }
+    }
+
     const map = new Map<
       string,
       {
@@ -225,14 +241,33 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
       }
     >()
     for (const prop of properties) {
-      const hist = buildPropertyHistory(prop, balances)
-      const latest = hist.length > 0 ? hist[hist.length - 1] : null
+      const valLatest = latestMonthByAccount.get(prop.assetAccountId) ?? null
+      const mortLatest = prop.mortgageAccountId
+        ? (latestMonthByAccount.get(prop.mortgageAccountId) ?? null)
+        : null
+      const latestMonth =
+        valLatest && mortLatest
+          ? valLatest >= mortLatest
+            ? valLatest
+            : mortLatest
+          : (valLatest ?? mortLatest)
+
+      const valuePence = latestMonth
+        ? (balancesByAccount.get(prop.assetAccountId)?.get(latestMonth) ?? 0)
+        : 0
+      const mortgagePence =
+        latestMonth && prop.mortgageAccountId
+          ? (balancesByAccount.get(prop.mortgageAccountId)?.get(latestMonth) ?? 0)
+          : 0
+      const equityPence = valuePence - mortgagePence
+      const ltvPercent = valuePence > 0 ? (mortgagePence / valuePence) * 100 : null
+
       map.set(prop.id, {
-        month: latest?.month ?? null,
-        valuePence: latest?.propertyValuePence ?? 0,
-        mortgagePence: latest?.mortgageBalancePence ?? 0,
-        equityPence: latest?.equityPence ?? 0,
-        ltvPercent: latest?.ltvPercent ?? null
+        month: latestMonth,
+        valuePence,
+        mortgagePence,
+        equityPence,
+        ltvPercent
       })
     }
     return map

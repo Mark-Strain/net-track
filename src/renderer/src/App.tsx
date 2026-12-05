@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppSettings,
   AppStatePayload,
@@ -25,13 +25,24 @@ import {
 import { NavTab, Sidebar } from './components/Sidebar'
 import { LockScreen } from './components/LockScreen'
 import { DashboardPage } from './pages/DashboardPage'
-import { CheckInPage } from './pages/CheckInPage'
-import { AccountsPage } from './pages/AccountsPage'
-import { PropertiesPage } from './pages/PropertiesPage'
-import { UkHealthPage } from './pages/UkHealthPage'
-import { GoalsPage } from './pages/GoalsPage'
-import { MatrixPage } from './pages/MatrixPage'
-import { SettingsPage } from './pages/SettingsPage'
+
+const CheckInPage = lazy(() =>
+  import('./pages/CheckInPage').then((m) => ({ default: m.CheckInPage }))
+)
+const AccountsPage = lazy(() =>
+  import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage }))
+)
+const PropertiesPage = lazy(() =>
+  import('./pages/PropertiesPage').then((m) => ({ default: m.PropertiesPage }))
+)
+const UkHealthPage = lazy(() =>
+  import('./pages/UkHealthPage').then((m) => ({ default: m.UkHealthPage }))
+)
+const GoalsPage = lazy(() => import('./pages/GoalsPage').then((m) => ({ default: m.GoalsPage })))
+const MatrixPage = lazy(() => import('./pages/MatrixPage').then((m) => ({ default: m.MatrixPage })))
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppStatePayload | null>(null)
@@ -118,35 +129,48 @@ export const App: React.FC = () => {
   }, [])
 
   // Keyboard shortcuts: Ctrl+Shift+H (Toggle Privacy Mode) & Ctrl+Shift+L (Lock App)
+  const hasState = state !== null
+  const hasPinLock = state?.settings.hasPinLock ?? false
+  const autoLockMinutes = state?.settings.autoLockMinutes ?? 0
+  const privacyMode = state?.settings.privacyMode ?? false
+  const privacyModeRef = useRef(privacyMode)
+  privacyModeRef.current = privacyMode
+
   useEffect(() => {
-    if (!state || isLocked) return
+    if (!hasState || isLocked) return
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey
       if (!mod || !e.shiftKey) return
       const key = e.key.toLowerCase()
       if (key === 'h') {
         e.preventDefault()
-        handleUpdateSettings({ privacyMode: !state.settings.privacyMode })
-      } else if (key === 'l' && state.settings.hasPinLock) {
+        handleUpdateSettings({ privacyMode: !privacyModeRef.current })
+      } else if (key === 'l' && hasPinLock) {
         e.preventDefault()
         lockNow()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [state, isLocked, handleUpdateSettings, lockNow])
+  }, [hasState, hasPinLock, isLocked, handleUpdateSettings, lockNow])
 
-  // Idle auto-lock timer when configured
+  // Idle auto-lock timer when configured (throttles high-frequency mousemove events)
   useEffect(() => {
-    if (!state || !state.settings.hasPinLock || state.settings.autoLockMinutes <= 0 || isLocked) {
+    if (!hasState || !hasPinLock || autoLockMinutes <= 0 || isLocked) {
       return
     }
-    const timeoutMs = state.settings.autoLockMinutes * 60 * 1000
+    const timeoutMs = autoLockMinutes * 60 * 1000
     let timerId = window.setTimeout(() => {
       lockNow()
     }, timeoutMs)
+    let lastResetAt = Date.now()
 
-    const resetTimer = () => {
+    const resetTimer = (e: Event) => {
+      const now = Date.now()
+      if (e.type === 'mousemove' && now - lastResetAt < 2000) {
+        return
+      }
+      lastResetAt = now
       window.clearTimeout(timerId)
       timerId = window.setTimeout(() => {
         lockNow()
@@ -163,29 +187,33 @@ export const App: React.FC = () => {
       window.removeEventListener('keydown', resetTimer)
       window.removeEventListener('mousedown', resetTimer)
     }
-  }, [state?.settings.hasPinLock, state?.settings.autoLockMinutes, isLocked, state, lockNow])
+  }, [hasState, hasPinLock, autoLockMinutes, isLocked, lockNow])
 
   const summaries = useMemo(() => {
-    if (!state) return []
+    if (!state || activeTab !== 'checkin') return []
     const included = applyScopeFilters(state.accounts, state.balances)
     return buildMonthlySummaries(included.accounts, state.snapshots, included.balances)
-  }, [state])
+  }, [state, activeTab])
 
-  const fscsStatus = useMemo(() => {
-    if (!state) return { exceededCount: 0, approachingCount: 0 }
+  const ownerTotalSummaries = useMemo(() => {
+    if (!state) return []
     const ownerScoped = applyScopeFilters(state.accounts, state.balances, {
       wealthLens: 'total',
       ownerFilter
     })
-    const ownerSummaries = buildMonthlySummaries(
+    return buildMonthlySummaries(
       ownerScoped.accounts,
       state.snapshots,
       ownerScoped.balances
     )
-    const latest = ownerSummaries.length > 0 ? ownerSummaries[ownerSummaries.length - 1] : null
+  }, [state, ownerFilter])
+
+  const fscsStatus = useMemo(() => {
+    if (ownerTotalSummaries.length === 0) return { exceededCount: 0, approachingCount: 0 }
+    const latest = ownerTotalSummaries[ownerTotalSummaries.length - 1]
     const fscs = computeFscsExposure(latest, ownerFilter)
     return { exceededCount: fscs.exceededCount, approachingCount: fscs.approachingCount }
-  }, [state, ownerFilter])
+  }, [ownerTotalSummaries, ownerFilter])
 
   const isCurrentMonthLogged = useMemo(() => {
     if (!state) return false
@@ -378,6 +406,7 @@ export const App: React.FC = () => {
             properties={state.properties}
             snapshots={state.snapshots}
             balances={state.balances}
+            ownerTotalSummaries={ownerTotalSummaries}
             milestones={state.milestones}
             taxYearAllowances={state.taxYearAllowances}
             wealthLens={wealthLens}
@@ -403,132 +432,138 @@ export const App: React.FC = () => {
           />
         )}
 
-        {activeTab === 'checkin' && (
-          <CheckInPage
-            accounts={state.accounts}
-            properties={state.properties}
-            snapshots={state.snapshots}
-            balances={state.balances}
-            summaries={summaries}
-            initialMonthKey={checkInMonth}
-            currentMonthKey={currentMonthKey}
-            settings={state.settings}
-            onSaveSnapshot={handleSaveSnapshot}
-            onDeleteSnapshot={handleDeleteSnapshot}
-            onGoToAccounts={() => setActiveTab('accounts')}
-            onGoToProperties={() => setActiveTab('properties')}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="p-8 text-sm text-slate-500 dark:text-slate-400">Loading view...</div>
+          }
+        >
+          {activeTab === 'checkin' && (
+            <CheckInPage
+              accounts={state.accounts}
+              properties={state.properties}
+              snapshots={state.snapshots}
+              balances={state.balances}
+              summaries={summaries}
+              initialMonthKey={checkInMonth}
+              currentMonthKey={currentMonthKey}
+              settings={state.settings}
+              onSaveSnapshot={handleSaveSnapshot}
+              onDeleteSnapshot={handleDeleteSnapshot}
+              onGoToAccounts={() => setActiveTab('accounts')}
+              onGoToProperties={() => setActiveTab('properties')}
+            />
+          )}
 
-        {activeTab === 'accounts' && (
-          <AccountsPage
-            accounts={state.accounts}
-            properties={state.properties}
-            balances={state.balances}
-            focusedAccountId={focusedAccountId}
-            onClearFocusedAccount={handleClearFocusedAccount}
-            settings={state.settings}
-            onCreateAccount={handleCreateAccount}
-            onUpdateAccount={handleUpdateAccount}
-            onDeleteAccount={handleDeleteAccount}
-            onReorderAccounts={handleReorderAccounts}
-            onGoToProperties={(propertyId) => {
-              if (propertyId) setFocusedPropertyId(propertyId)
-              setActiveTab('properties')
-            }}
-          />
-        )}
+          {activeTab === 'accounts' && (
+            <AccountsPage
+              accounts={state.accounts}
+              properties={state.properties}
+              balances={state.balances}
+              focusedAccountId={focusedAccountId}
+              onClearFocusedAccount={handleClearFocusedAccount}
+              settings={state.settings}
+              onCreateAccount={handleCreateAccount}
+              onUpdateAccount={handleUpdateAccount}
+              onDeleteAccount={handleDeleteAccount}
+              onReorderAccounts={handleReorderAccounts}
+              onGoToProperties={(propertyId) => {
+                if (propertyId) setFocusedPropertyId(propertyId)
+                setActiveTab('properties')
+              }}
+            />
+          )}
 
-        {activeTab === 'properties' && (
-          <PropertiesPage
-            properties={state.properties}
-            accounts={state.accounts}
-            snapshots={state.snapshots}
-            balances={state.balances}
-            focusedPropertyId={focusedPropertyId}
-            onClearFocusedProperty={handleClearFocusedProperty}
-            settings={state.settings}
-            onCreateProperty={handleCreateProperty}
-            onUpdateProperty={handleUpdateProperty}
-            onDeleteProperty={handleDeleteProperty}
-            onReorderProperties={handleReorderProperties}
-            onGoToCheckIn={() => {
-              setCheckInMonth(currentMonthKey)
-              setActiveTab('checkin')
-            }}
-          />
-        )}
+          {activeTab === 'properties' && (
+            <PropertiesPage
+              properties={state.properties}
+              accounts={state.accounts}
+              snapshots={state.snapshots}
+              balances={state.balances}
+              focusedPropertyId={focusedPropertyId}
+              onClearFocusedProperty={handleClearFocusedProperty}
+              settings={state.settings}
+              onCreateProperty={handleCreateProperty}
+              onUpdateProperty={handleUpdateProperty}
+              onDeleteProperty={handleDeleteProperty}
+              onReorderProperties={handleReorderProperties}
+              onGoToCheckIn={() => {
+                setCheckInMonth(currentMonthKey)
+                setActiveTab('checkin')
+              }}
+            />
+          )}
 
-        {activeTab === 'health' && (
-          <UkHealthPage
-            accounts={state.accounts}
-            snapshots={state.snapshots}
-            balances={state.balances}
-            taxYearAllowances={state.taxYearAllowances}
-            ownerFilter={ownerFilter}
-            onChangeOwnerFilter={setOwnerFilter}
-            currentMonthKey={currentMonthKey}
-            settings={state.settings}
-            onUpsertTaxYearAllowance={handleUpsertTaxYearAllowance}
-            onUpdateSettings={handleUpdateSettings}
-            onGoToCheckIn={(monthKey) => {
-              setCheckInMonth(monthKey ?? currentMonthKey)
-              setActiveTab('checkin')
-            }}
-            onGoToAccounts={navigateToAccountOrProperty}
-            onLoadDemoData={handleLoadDemoData}
-          />
-        )}
+          {activeTab === 'health' && (
+            <UkHealthPage
+              accounts={state.accounts}
+              snapshots={state.snapshots}
+              balances={state.balances}
+              taxYearAllowances={state.taxYearAllowances}
+              ownerFilter={ownerFilter}
+              onChangeOwnerFilter={setOwnerFilter}
+              currentMonthKey={currentMonthKey}
+              settings={state.settings}
+              onUpsertTaxYearAllowance={handleUpsertTaxYearAllowance}
+              onUpdateSettings={handleUpdateSettings}
+              onGoToCheckIn={(monthKey) => {
+                setCheckInMonth(monthKey ?? currentMonthKey)
+                setActiveTab('checkin')
+              }}
+              onGoToAccounts={navigateToAccountOrProperty}
+              onLoadDemoData={handleLoadDemoData}
+            />
+          )}
 
-        {activeTab === 'goals' && (
-          <GoalsPage
-            accounts={state.accounts}
-            snapshots={state.snapshots}
-            balances={state.balances}
-            milestones={state.milestones}
-            ownerFilter={ownerFilter}
-            settings={state.settings}
-            onCreateMilestone={handleCreateMilestone}
-            onUpdateMilestone={handleUpdateMilestone}
-            onDeleteMilestone={handleDeleteMilestone}
-          />
-        )}
+          {activeTab === 'goals' && (
+            <GoalsPage
+              accounts={state.accounts}
+              snapshots={state.snapshots}
+              balances={state.balances}
+              milestones={state.milestones}
+              ownerFilter={ownerFilter}
+              settings={state.settings}
+              onCreateMilestone={handleCreateMilestone}
+              onUpdateMilestone={handleUpdateMilestone}
+              onDeleteMilestone={handleDeleteMilestone}
+            />
+          )}
 
-        {activeTab === 'matrix' && (
-          <MatrixPage
-            accounts={state.accounts}
-            snapshots={state.snapshots}
-            balances={state.balances}
-            wealthLens={wealthLens}
-            onChangeWealthLens={setWealthLens}
-            ownerFilter={ownerFilter}
-            onChangeOwnerFilter={setOwnerFilter}
-            settings={state.settings}
-            onSelectAccount={(accountId) => navigateToAccountOrProperty(accountId)}
-            onSelectMonth={(monthKey) => {
-              setCheckInMonth(monthKey)
-              setActiveTab('checkin')
-            }}
-            onUpsertSingleBalance={handleUpsertSingleBalance}
-          />
-        )}
+          {activeTab === 'matrix' && (
+            <MatrixPage
+              accounts={state.accounts}
+              snapshots={state.snapshots}
+              balances={state.balances}
+              wealthLens={wealthLens}
+              onChangeWealthLens={setWealthLens}
+              ownerFilter={ownerFilter}
+              onChangeOwnerFilter={setOwnerFilter}
+              settings={state.settings}
+              onSelectAccount={(accountId) => navigateToAccountOrProperty(accountId)}
+              onSelectMonth={(monthKey) => {
+                setCheckInMonth(monthKey)
+                setActiveTab('checkin')
+              }}
+              onUpsertSingleBalance={handleUpsertSingleBalance}
+            />
+          )}
 
-        {activeTab === 'settings' && (
-          <SettingsPage
-            dbPath={state.dbPath}
-            defaultBackupDir={state.defaultBackupDir}
-            windowsHelloAvailable={state.windowsHelloAvailable}
-            settings={state.settings}
-            accountCount={state.accounts.length}
-            snapshotCount={state.snapshots.length}
-            onUpdateSettings={handleUpdateSettings}
-            onStateUpdated={setState}
-            onStateReplaced={refreshState}
-            onLoadDemoData={handleLoadDemoData}
-            onClearAllData={handleClearAllData}
-            onLockNow={lockNow}
-          />
-        )}
+          {activeTab === 'settings' && (
+            <SettingsPage
+              dbPath={state.dbPath}
+              defaultBackupDir={state.defaultBackupDir}
+              windowsHelloAvailable={state.windowsHelloAvailable}
+              settings={state.settings}
+              accountCount={state.accounts.length}
+              snapshotCount={state.snapshots.length}
+              onUpdateSettings={handleUpdateSettings}
+              onStateUpdated={setState}
+              onStateReplaced={refreshState}
+              onLoadDemoData={handleLoadDemoData}
+              onClearAllData={handleClearAllData}
+              onLockNow={lockNow}
+            />
+          )}
+        </Suspense>
       </main>
     </div>
   )

@@ -750,15 +750,17 @@ export function computeDealLengthMonths(dealStartDate: string, dealEndDate: stri
   return Math.max(1, approxMonths)
 }
 
+const isoDateUkFormatter = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC'
+})
+
 export function formatIsoDateUK(isoDate: string): string {
   const dt = parseIsoDateUtc(isoDate)
   if (!dt) return ''
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC'
-  }).format(dt)
+  return isoDateUkFormatter.format(dt)
 }
 
 export function formatMonthsDuration(months: number | null | undefined): string {

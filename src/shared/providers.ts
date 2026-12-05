@@ -682,6 +682,20 @@ export const FINANCIAL_PROVIDERS: FinancialProvider[] = [
   }
 ]
 
+const PROVIDER_BY_KEY = new Map<string, FinancialProvider>()
+for (const provider of FINANCIAL_PROVIDERS) {
+  PROVIDER_BY_KEY.set(provider.id.toLowerCase(), provider)
+  PROVIDER_BY_KEY.set(provider.name.toLowerCase(), provider)
+  if (provider.aliases) {
+    for (const alias of provider.aliases) {
+      const aliasKey = alias.toLowerCase()
+      if (!PROVIDER_BY_KEY.has(aliasKey)) {
+        PROVIDER_BY_KEY.set(aliasKey, provider)
+      }
+    }
+  }
+}
+
 /**
  * Matches a stored institution/provider name (e.g. "Monzo", "Amex", "Zoopla Estimate")
  * to its catalog entry, case-insensitively by id, canonical name, or alias.
@@ -691,11 +705,7 @@ export function findProvider(nameOrId: string | null | undefined): FinancialProv
   const needle = nameOrId.trim().toLowerCase()
   if (!needle) return undefined
 
-  return FINANCIAL_PROVIDERS.find((p) => {
-    if (p.id === needle || p.name.toLowerCase() === needle) return true
-    if (p.aliases?.some((a) => a.toLowerCase() === needle)) return true
-    return false
-  })
+  return PROVIDER_BY_KEY.get(needle)
 }
 
 /**
