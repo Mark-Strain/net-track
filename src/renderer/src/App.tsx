@@ -1,0 +1,496 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AppSettings,
+  AppStatePayload,
+  CreateAccountInput,
+  CreateMilestoneInput,
+  CreatePropertyInput,
+  OwnerFilter,
+  SaveMonthlySnapshotInput,
+  UpdateAccountInput,
+  UpdateMilestoneInput,
+  UpdatePropertyInput,
+  UpsertSingleBalanceInput,
+  UpsertTaxYearAllowanceInput,
+  WealthLens
+} from '@shared/types'
+import { getCurrentFirstOfMonth } from '@shared/currency'
+import {
+  applyScopeFilters,
+  buildMonthlySummaries,
+  computeFscsExposure,
+  computeMortgageDealStatus
+} from '@shared/calculations'
+import { NavTab, Sidebar } from './components/Sidebar'
+import { LockScreen } from './components/LockScreen'
+import { DashboardPage } from './pages/DashboardPage'
+import { CheckInPage } from './pages/CheckInPage'
+import { AccountsPage } from './pages/AccountsPage'
+import { PropertiesPage } from './pages/PropertiesPage'
+import { UkHealthPage } from './pages/UkHealthPage'
+import { GoalsPage } from './pages/GoalsPage'
+import { MatrixPage } from './pages/MatrixPage'
+import { SettingsPage } from './pages/SettingsPage'
+
+export const App: React.FC = () => {
+  const [state, setState] = useState<AppStatePayload | null>(null)
+  const [activeTab, setActiveTab] = useState<NavTab>('dashboard')
+  const [checkInMonth, setCheckInMonth] = useState<string>(() => getCurrentFirstOfMonth())
+  const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null)
+  const [focusedPropertyId, setFocusedPropertyId] = useState<string | null>(null)
+  const [wealthLens, setWealthLens] = useState<WealthLens>('total')
+  const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('household')
+  const [isLocked, setIsLocked] = useState<boolean>(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const initialLockCheckedRef = useRef(false)
+  const currentMonthKey = useMemo(() => getCurrentFirstOfMonth(), [])
+
+  const refreshState = useCallback(async () => {
+    try {
+      const next = await window.api.getState()
+      setState(next)
+      if (!initialLockCheckedRef.current) {
+        initialLockCheckedRef.current = true
+        if (next.settings.hasPinLock) {
+          setIsLocked(true)
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    refreshState()
+  }, [refreshState])
+
+  // Apply dark/light class to document root
+  useEffect(() => {
+    if (!state) return
+    const root = document.documentElement
+    if (state.settings.theme === 'dark') {
+      root.classList.add('dark')
+    } else {
+      root.classList.remove('dark')
+    }
+  }, [state?.settings.theme])
+
+  const handleUpdateSettings = useCallback(async (partial: Partial<AppSettings>) => {
+    const next = await window.api.updateSettings(partial)
+    setState(next)
+  }, [])
+
+  const handleClearFocusedAccount = useCallback(() => {
+    setFocusedAccountId(null)
+  }, [])
+
+  const handleClearFocusedProperty = useCallback(() => {
+    setFocusedPropertyId(null)
+  }, [])
+
+  // Keyboard shortcuts: Ctrl+Shift+H (Toggle Privacy Mode) & Ctrl+Shift+L (Lock App)
+  useEffect(() => {
+    if (!state) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey
+      if (!mod || !e.shiftKey) return
+      const key = e.key.toLowerCase()
+      if (key === 'h') {
+        e.preventDefault()
+        handleUpdateSettings({ privacyMode: !state.settings.privacyMode })
+      } else if (key === 'l' && state.settings.hasPinLock) {
+        e.preventDefault()
+        setIsLocked(true)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [state, handleUpdateSettings])
+
+  // Idle auto-lock timer when configured
+  useEffect(() => {
+    if (!state || !state.settings.hasPinLock || state.settings.autoLockMinutes <= 0 || isLocked) {
+      return
+    }
+    const timeoutMs = state.settings.autoLockMinutes * 60 * 1000
+    let timerId = window.setTimeout(() => setIsLocked(true), timeoutMs)
+
+    const resetTimer = () => {
+      window.clearTimeout(timerId)
+      timerId = window.setTimeout(() => setIsLocked(true), timeoutMs)
+    }
+
+    window.addEventListener('mousemove', resetTimer)
+    window.addEventListener('keydown', resetTimer)
+    window.addEventListener('mousedown', resetTimer)
+
+    return () => {
+      window.clearTimeout(timerId)
+      window.removeEventListener('mousemove', resetTimer)
+      window.removeEventListener('keydown', resetTimer)
+      window.removeEventListener('mousedown', resetTimer)
+    }
+  }, [state?.settings.hasPinLock, state?.settings.autoLockMinutes, isLocked, state])
+
+  const summaries = useMemo(() => {
+    if (!state) return []
+    const included = applyScopeFilters(state.accounts, state.balances)
+    return buildMonthlySummaries(included.accounts, state.snapshots, included.balances)
+  }, [state])
+
+  const fscsStatus = useMemo(() => {
+    if (!state) return { exceededCount: 0, approachingCount: 0 }
+    const ownerScoped = applyScopeFilters(state.accounts, state.balances, {
+      wealthLens: 'total',
+      ownerFilter
+    })
+    const ownerSummaries = buildMonthlySummaries(
+      ownerScoped.accounts,
+      state.snapshots,
+      ownerScoped.balances
+    )
+    const latest = ownerSummaries.length > 0 ? ownerSummaries[ownerSummaries.length - 1] : null
+    const fscs = computeFscsExposure(latest, ownerFilter)
+    return { exceededCount: fscs.exceededCount, approachingCount: fscs.approachingCount }
+  }, [state, ownerFilter])
+
+  const isCurrentMonthLogged = useMemo(() => {
+    if (!state) return false
+    return state.balances.some((b) => b.month === currentMonthKey)
+  }, [state, currentMonthKey])
+
+  const handleCreateAccount = async (input: CreateAccountInput) => {
+    const next = await window.api.createAccount(input)
+    setState(next)
+  }
+
+  const handleUpdateAccount = async (input: UpdateAccountInput) => {
+    const next = await window.api.updateAccount(input)
+    setState(next)
+  }
+
+  const handleDeleteAccount = async (id: string) => {
+    const next = await window.api.deleteAccount(id)
+    setState(next)
+  }
+
+  const handleReorderAccounts = async (orderedIds: string[]) => {
+    const next = await window.api.reorderAccounts(orderedIds)
+    setState(next)
+  }
+
+  const handleCreateProperty = async (input: CreatePropertyInput) => {
+    const next = await window.api.createProperty(input)
+    setState(next)
+  }
+
+  const handleUpdateProperty = async (input: UpdatePropertyInput) => {
+    const next = await window.api.updateProperty(input)
+    setState(next)
+  }
+
+  const handleDeleteProperty = async (id: string) => {
+    const next = await window.api.deleteProperty(id)
+    setState(next)
+  }
+
+  const handleReorderProperties = async (orderedIds: string[]) => {
+    const next = await window.api.reorderProperties(orderedIds)
+    setState(next)
+  }
+
+  const handleSaveSnapshot = async (input: SaveMonthlySnapshotInput) => {
+    const next = await window.api.saveMonthlySnapshot(input)
+    setState(next)
+  }
+
+  const handleUpsertSingleBalance = async (input: UpsertSingleBalanceInput) => {
+    const next = await window.api.upsertSingleBalance(input)
+    setState(next)
+  }
+
+  const handleDeleteSnapshot = async (month: string) => {
+    const next = await window.api.deleteMonthlySnapshot(month)
+    setState(next)
+  }
+
+  const handleCreateMilestone = async (input: CreateMilestoneInput) => {
+    const next = await window.api.createMilestone(input)
+    setState(next)
+  }
+
+  const handleUpdateMilestone = async (input: UpdateMilestoneInput) => {
+    const next = await window.api.updateMilestone(input)
+    setState(next)
+  }
+
+  const handleDeleteMilestone = async (id: string) => {
+    const next = await window.api.deleteMilestone(id)
+    setState(next)
+  }
+
+  const handleUpsertTaxYearAllowance = async (input: UpsertTaxYearAllowanceInput) => {
+    const next = await window.api.upsertTaxYearAllowance(input)
+    setState(next)
+  }
+
+  const handleLoadDemoData = async () => {
+    const next = await window.api.loadDemoData()
+    setState(next)
+    setActiveTab('dashboard')
+  }
+
+  const handleClearAllData = async () => {
+    const next = await window.api.clearAllData()
+    setState(next)
+  }
+
+  if (error) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-rose-400 p-8">
+        <div className="max-w-lg rounded-2xl border border-rose-500/30 bg-slate-900 p-6">
+          <h2 className="text-lg font-bold text-white">Failed to initialize NetTrack</h2>
+          <p className="text-sm mt-2">{error}</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!state) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-400 text-sm">
+        Loading your NetTrack database...
+      </div>
+    )
+  }
+
+  if (isLocked && state.settings.hasPinLock) {
+    return (
+      <LockScreen
+        windowsHelloAvailable={state.windowsHelloAvailable}
+        windowsHelloEnabled={state.settings.windowsHelloEnabled}
+        onUnlocked={() => setIsLocked(false)}
+      />
+    )
+  }
+
+  const propertyLinkedAccountIds = new Set<string>()
+  const propertyByAccountId = new Map<string, string>()
+  for (const prop of state.properties) {
+    propertyLinkedAccountIds.add(prop.assetAccountId)
+    propertyByAccountId.set(prop.assetAccountId, prop.id)
+    if (prop.mortgageAccountId) {
+      propertyLinkedAccountIds.add(prop.mortgageAccountId)
+      propertyByAccountId.set(prop.mortgageAccountId, prop.id)
+    }
+  }
+
+  const activeAccountCount = state.accounts.filter(
+    (a) => !a.isArchived && !propertyLinkedAccountIds.has(a.id)
+  ).length
+  const activePropertyCount = state.properties.filter((p) => !p.isArchived).length
+  const remortgageAlertCount = state.properties.filter((p) => {
+    if (p.isArchived || !p.hasMortgage) return false
+    const st = computeMortgageDealStatus(p).status
+    return st === 'expired' || st === 'expiring_soon' || st === 'remortgage_window'
+  }).length
+
+  const navigateToAccountOrProperty = (accountId?: string) => {
+    if (accountId) {
+      const linkedPropId = propertyByAccountId.get(accountId)
+      if (linkedPropId) {
+        setFocusedPropertyId(linkedPropId)
+        setActiveTab('properties')
+        return
+      }
+      setFocusedAccountId(accountId)
+    }
+    setActiveTab('accounts')
+  }
+
+  return (
+    <div className="h-screen w-screen flex overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      <Sidebar
+        activeTab={activeTab}
+        onSelectTab={(tab) => {
+          if (tab === 'checkin') {
+            setCheckInMonth(currentMonthKey)
+          }
+          setActiveTab(tab)
+        }}
+        currentMonthKey={currentMonthKey}
+        isCurrentMonthLogged={isCurrentMonthLogged}
+        accountCount={activeAccountCount}
+        propertyCount={activePropertyCount}
+        remortgageAlertCount={remortgageAlertCount}
+        fscsExceededCount={fscsStatus.exceededCount}
+        fscsApproachingCount={fscsStatus.approachingCount}
+        milestoneCount={state.milestones.length}
+        settings={state.settings}
+        onUpdateSettings={handleUpdateSettings}
+        onLockApp={() => setIsLocked(true)}
+      />
+
+      <main className="flex-1 overflow-y-auto">
+        {activeTab === 'dashboard' && (
+          <DashboardPage
+            accounts={state.accounts}
+            properties={state.properties}
+            snapshots={state.snapshots}
+            balances={state.balances}
+            milestones={state.milestones}
+            taxYearAllowances={state.taxYearAllowances}
+            wealthLens={wealthLens}
+            onChangeWealthLens={setWealthLens}
+            ownerFilter={ownerFilter}
+            onChangeOwnerFilter={setOwnerFilter}
+            currentMonthKey={currentMonthKey}
+            isCurrentMonthLogged={isCurrentMonthLogged}
+            settings={state.settings}
+            onGoToCheckIn={(monthKey) => {
+              setCheckInMonth(monthKey ?? currentMonthKey)
+              setActiveTab('checkin')
+            }}
+            onGoToAccounts={navigateToAccountOrProperty}
+            onGoToProperties={(propertyId) => {
+              if (propertyId) setFocusedPropertyId(propertyId)
+              setActiveTab('properties')
+            }}
+            onGoToHealth={() => setActiveTab('health')}
+            onGoToGoals={() => setActiveTab('goals')}
+            onGoToMatrix={() => setActiveTab('matrix')}
+            onLoadDemoData={handleLoadDemoData}
+          />
+        )}
+
+        {activeTab === 'checkin' && (
+          <CheckInPage
+            accounts={state.accounts}
+            properties={state.properties}
+            snapshots={state.snapshots}
+            balances={state.balances}
+            summaries={summaries}
+            initialMonthKey={checkInMonth}
+            currentMonthKey={currentMonthKey}
+            settings={state.settings}
+            onSaveSnapshot={handleSaveSnapshot}
+            onDeleteSnapshot={handleDeleteSnapshot}
+            onGoToAccounts={() => setActiveTab('accounts')}
+            onGoToProperties={() => setActiveTab('properties')}
+          />
+        )}
+
+        {activeTab === 'accounts' && (
+          <AccountsPage
+            accounts={state.accounts}
+            properties={state.properties}
+            balances={state.balances}
+            focusedAccountId={focusedAccountId}
+            onClearFocusedAccount={handleClearFocusedAccount}
+            settings={state.settings}
+            onCreateAccount={handleCreateAccount}
+            onUpdateAccount={handleUpdateAccount}
+            onDeleteAccount={handleDeleteAccount}
+            onReorderAccounts={handleReorderAccounts}
+            onGoToProperties={(propertyId) => {
+              if (propertyId) setFocusedPropertyId(propertyId)
+              setActiveTab('properties')
+            }}
+          />
+        )}
+
+        {activeTab === 'properties' && (
+          <PropertiesPage
+            properties={state.properties}
+            accounts={state.accounts}
+            snapshots={state.snapshots}
+            balances={state.balances}
+            focusedPropertyId={focusedPropertyId}
+            onClearFocusedProperty={handleClearFocusedProperty}
+            settings={state.settings}
+            onCreateProperty={handleCreateProperty}
+            onUpdateProperty={handleUpdateProperty}
+            onDeleteProperty={handleDeleteProperty}
+            onReorderProperties={handleReorderProperties}
+            onGoToCheckIn={() => {
+              setCheckInMonth(currentMonthKey)
+              setActiveTab('checkin')
+            }}
+          />
+        )}
+
+        {activeTab === 'health' && (
+          <UkHealthPage
+            accounts={state.accounts}
+            snapshots={state.snapshots}
+            balances={state.balances}
+            taxYearAllowances={state.taxYearAllowances}
+            ownerFilter={ownerFilter}
+            onChangeOwnerFilter={setOwnerFilter}
+            currentMonthKey={currentMonthKey}
+            settings={state.settings}
+            onUpsertTaxYearAllowance={handleUpsertTaxYearAllowance}
+            onUpdateSettings={handleUpdateSettings}
+            onGoToCheckIn={(monthKey) => {
+              setCheckInMonth(monthKey ?? currentMonthKey)
+              setActiveTab('checkin')
+            }}
+            onGoToAccounts={navigateToAccountOrProperty}
+            onLoadDemoData={handleLoadDemoData}
+          />
+        )}
+
+        {activeTab === 'goals' && (
+          <GoalsPage
+            accounts={state.accounts}
+            snapshots={state.snapshots}
+            balances={state.balances}
+            milestones={state.milestones}
+            ownerFilter={ownerFilter}
+            settings={state.settings}
+            onCreateMilestone={handleCreateMilestone}
+            onUpdateMilestone={handleUpdateMilestone}
+            onDeleteMilestone={handleDeleteMilestone}
+          />
+        )}
+
+        {activeTab === 'matrix' && (
+          <MatrixPage
+            accounts={state.accounts}
+            snapshots={state.snapshots}
+            balances={state.balances}
+            wealthLens={wealthLens}
+            onChangeWealthLens={setWealthLens}
+            ownerFilter={ownerFilter}
+            onChangeOwnerFilter={setOwnerFilter}
+            settings={state.settings}
+            onSelectAccount={(accountId) => navigateToAccountOrProperty(accountId)}
+            onSelectMonth={(monthKey) => {
+              setCheckInMonth(monthKey)
+              setActiveTab('checkin')
+            }}
+            onUpsertSingleBalance={handleUpsertSingleBalance}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <SettingsPage
+            dbPath={state.dbPath}
+            defaultBackupDir={state.defaultBackupDir}
+            windowsHelloAvailable={state.windowsHelloAvailable}
+            settings={state.settings}
+            accountCount={state.accounts.length}
+            snapshotCount={state.snapshots.length}
+            onUpdateSettings={handleUpdateSettings}
+            onStateUpdated={setState}
+            onStateReplaced={refreshState}
+            onLoadDemoData={handleLoadDemoData}
+            onClearAllData={handleClearAllData}
+            onLockNow={() => setIsLocked(true)}
+          />
+        )}
+      </main>
+    </div>
+  )
+}
