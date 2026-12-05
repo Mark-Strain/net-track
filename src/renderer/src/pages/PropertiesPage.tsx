@@ -1760,17 +1760,31 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
                   </div>
                   {formOwner === 'joint' && (
                     <div className="mt-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
+                      <div className="flex items-center justify-between gap-3 text-xs">
                         <span className="text-slate-500 dark:text-slate-400">My Share:</span>
-                        <span className="font-bold text-slate-900 dark:text-white tabular-nums">
-                          {formOwnershipShare}% Me / {100 - formOwnershipShare}% Partner
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            max={99}
+                            value={formOwnershipShare}
+                            onChange={(e) =>
+                              setFormOwnershipShare(
+                                Math.min(99, Math.max(1, Number(e.target.value) || 50))
+                              )
+                            }
+                            className="w-16 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-right font-bold text-slate-900 dark:text-white tabular-nums"
+                          />
+                          <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                            % Me / {100 - formOwnershipShare}% Partner
+                          </span>
+                        </div>
                       </div>
                       <input
                         type="range"
-                        min={5}
-                        max={95}
-                        step={5}
+                        min={1}
+                        max={99}
+                        step={1}
                         value={formOwnershipShare}
                         onChange={(e) => setFormOwnershipShare(Number(e.target.value))}
                         className="w-full accent-emerald-500"

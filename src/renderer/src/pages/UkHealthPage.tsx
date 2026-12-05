@@ -23,6 +23,7 @@ import {
   applyScopeFilters,
   buildMonthlySummaries,
   buildTaxWrapperBreakdown,
+  EMERGENCY_CASH_CATEGORIES,
   getCategoryTaxWrapper
 } from '@shared/calculations'
 import { UkHealthSection } from '../components/UkHealthSection'
@@ -53,7 +54,6 @@ interface LiquidityTier {
   accountCount: number
 }
 
-const CASH_CATEGORIES = new Set(['Current Account', 'Savings Account', 'Cash ISA', 'Premium Bonds'])
 const PENSION_CATEGORIES = new Set(['Workplace Pension', 'SIPP / Personal Pension'])
 
 export const UkHealthPage: React.FC<UkHealthPageProps> = ({
@@ -123,7 +123,7 @@ export const UkHealthPage: React.FC<UkHealthPageProps> = ({
       if (row.account.type !== 'asset' || row.effectiveCurrentPence <= 0) continue
       const cat = row.account.category
       let tier: LiquidityTier['id'] = 'invested'
-      if (CASH_CATEGORIES.has(cat)) tier = 'cash'
+      if (EMERGENCY_CASH_CATEGORIES.has(cat)) tier = 'cash'
       else if (PENSION_CATEGORIES.has(cat)) tier = 'pension'
       else if (cat === 'Property') tier = 'property'
 

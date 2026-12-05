@@ -1829,7 +1829,7 @@ export function computeFscsExposure(
   }
 }
 
-const EMERGENCY_CASH_CATEGORIES = new Set([
+export const EMERGENCY_CASH_CATEGORIES = new Set([
   'Current Account',
   'Savings',
   'Cash ISA',

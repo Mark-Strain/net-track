@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Database,
   Download,
@@ -58,6 +58,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       ? penceToInputString(settings.monthlyEssentialExpensesPence)
       : ''
   )
+
+  useEffect(() => {
+    setEssentialExpensesInput(
+      settings.monthlyEssentialExpensesPence > 0
+        ? penceToInputString(settings.monthlyEssentialExpensesPence)
+        : ''
+    )
+  }, [settings.monthlyEssentialExpensesPence])
 
   // PIN management form state
   const [pinMode, setPinMode] = useState<'idle' | 'set' | 'change' | 'remove'>('idle')

@@ -27,10 +27,10 @@ import {
   evaluateGBPExpression,
   formatGBP,
   formatMonthLabel,
-  normalizeMonthKey,
   parseGBPToPence,
   penceToInputString,
-  shiftMonth
+  shiftMonth,
+  tryNormalizeMonthKey
 } from '@shared/currency'
 import {
   calculatePercentChange,
@@ -72,6 +72,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   onGoToProperties
 }) => {
   const [monthKey, setMonthKey] = useState<string>(initialMonthKey)
+  const [monthInputValue, setMonthInputValue] = useState<string>(() => initialMonthKey.slice(0, 7))
   const [inputs, setInputs] = useState<Record<string, string>>({})
   const [rowNotes, setRowNotes] = useState<Record<string, string>>({})
   const [openNoteRows, setOpenNoteRows] = useState<Record<string, boolean>>({})
@@ -87,6 +88,10 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   useEffect(() => {
     setMonthKey(initialMonthKey)
   }, [initialMonthKey])
+
+  useEffect(() => {
+    setMonthInputValue(monthKey.slice(0, 7))
+  }, [monthKey])
 
   // Determine accounts relevant to this month: all non-archived accounts + any archived account with a saved balance in this month
   const activeAccounts = useMemo(() => {
@@ -118,12 +123,32 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
     return map
   }, [balances, previousSummary])
 
-  // Load saved values whenever monthKey or balances change
+  const persistedMonthSignature = useMemo(() => {
+    const entriesSig = balances
+      .filter((b) => b.month === monthKey)
+      .sort((a, b) => a.accountId.localeCompare(b.accountId))
+      .map((b) => `${b.accountId}:${b.amountPence}:${b.note}`)
+      .join('|')
+    return `${monthKey}::${existingSnapshot?.notes ?? ''}::${entriesSig}`
+  }, [monthKey, balances, existingSnapshot])
+
+  const persistedMonthStateRef = useRef({
+    balances,
+    existingSnapshot
+  })
+  persistedMonthStateRef.current = {
+    balances,
+    existingSnapshot
+  }
+
+  // Load saved values only when monthKey or persisted month data actually changes
   useEffect(() => {
+    const { balances: currentBalances, existingSnapshot: currentSnapshot } =
+      persistedMonthStateRef.current
     const nextInputs: Record<string, string> = {}
     const nextRowNotes: Record<string, string> = {}
     const nextOpenNotes: Record<string, boolean> = {}
-    for (const b of balances) {
+    for (const b of currentBalances) {
       if (b.month === monthKey) {
         nextInputs[b.accountId] = penceToInputString(b.amountPence)
         nextRowNotes[b.accountId] = b.note
@@ -135,11 +160,11 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
     setInputs(nextInputs)
     setRowNotes(nextRowNotes)
     setOpenNoteRows(nextOpenNotes)
-    setMonthlyNotes(existingSnapshot?.notes ?? '')
+    setMonthlyNotes(currentSnapshot?.notes ?? '')
     setConfirmDelete(false)
     setDismissedAnomalies({})
     setShowAnomalyReview(false)
-  }, [monthKey, balances, existingSnapshot])
+  }, [monthKey, persistedMonthSignature])
 
   const propertyLinkedAccountIds = useMemo(() => {
     const set = new Set<string>()
@@ -866,11 +891,20 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
 
             <input
               type="month"
-              value={monthKey.slice(0, 7)}
+              value={monthInputValue}
               onChange={(e) => {
-                if (e.target.value) {
-                  setMonthKey(normalizeMonthKey(e.target.value))
+                const raw = e.target.value
+                setMonthInputValue(raw)
+                if (raw) {
+                  const normalized = tryNormalizeMonthKey(raw)
+                  if (normalized) {
+                    setMonthKey(normalized)
+                  }
                 }
+              }}
+              onBlur={() => {
+                const normalized = tryNormalizeMonthKey(monthInputValue)
+                setMonthInputValue(normalized ? normalized.slice(0, 7) : monthKey.slice(0, 7))
               }}
               className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
@@ -1128,7 +1162,10 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
           )}
           <button
             type="button"
-            disabled={saving || livePreview.filledCount === 0}
+            disabled={
+              saving ||
+              (!existingSnapshot && livePreview.filledCount === 0 && monthlyNotes.trim() === '')
+            }
             onClick={handleSave}
             className="inline-flex items-center gap-2 px-4 xl:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold shadow-sm transition whitespace-nowrap"
           >

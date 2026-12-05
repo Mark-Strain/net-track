@@ -202,7 +202,7 @@ export function normalizeMonthKey(input: string): string {
   if (isoMatch) {
     const year = Number(isoMatch[1])
     const month = Number(isoMatch[2])
-    if (year >= 1970 && year <= 2100 && month >= 1 && month <= 12) {
+    if (year >= 1970 && year <= 2200 && month >= 1 && month <= 12) {
       return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`
     }
   }
@@ -212,7 +212,7 @@ export function normalizeMonthKey(input: string): string {
   if (ukFullMatch) {
     const month = Number(ukFullMatch[2])
     const year = Number(ukFullMatch[3])
-    if (year >= 1970 && year <= 2100 && month >= 1 && month <= 12) {
+    if (year >= 1970 && year <= 2200 && month >= 1 && month <= 12) {
       return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`
     }
   }
@@ -221,12 +221,20 @@ export function normalizeMonthKey(input: string): string {
   if (ukMonthYearMatch) {
     const month = Number(ukMonthYearMatch[1])
     const year = Number(ukMonthYearMatch[2])
-    if (year >= 1970 && year <= 2100 && month >= 1 && month <= 12) {
+    if (year >= 1970 && year <= 2200 && month >= 1 && month <= 12) {
       return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-01`
     }
   }
 
   throw new Error(`Invalid month date "${input}". Expected YYYY-MM or YYYY-MM-01.`)
+}
+
+export function tryNormalizeMonthKey(input: string): string | null {
+  try {
+    return normalizeMonthKey(input)
+  } catch {
+    return null
+  }
 }
 
 export function getCurrentFirstOfMonth(now: Date = new Date()): string {
@@ -248,7 +256,8 @@ export function formatMonthLabel(
   monthKey: string,
   style: 'short' | 'long' | 'firstOfMonth' = 'short'
 ): string {
-  const normalized = normalizeMonthKey(monthKey)
+  const normalized = tryNormalizeMonthKey(monthKey)
+  if (!normalized) return monthKey
   const [yearStr, monthStr] = normalized.split('-')
   const date = new Date(Date.UTC(Number(yearStr), Number(monthStr) - 1, 1))
   if (style === 'firstOfMonth') {

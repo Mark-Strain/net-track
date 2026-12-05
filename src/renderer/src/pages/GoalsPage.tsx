@@ -230,6 +230,7 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
   const handleSaveMilestone = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formTitle.trim()) return
+    if (formType === 'account' && !formTargetRef) return
     const targetPence =
       formType === 'debt_payoff'
         ? Math.max(0, parseGBPToPence(formTargetInput) ?? 0)
@@ -1097,7 +1098,8 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold shadow-sm transition"
+                  disabled={formType === 'account' && !formTargetRef}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold shadow-sm transition"
                 >
                   {editingMilestone ? 'Save Changes' : 'Create Milestone'}
                 </button>
