@@ -108,12 +108,39 @@ export const App: React.FC = () => {
     }
   }, [activeTheme])
 
+  // Keep lock metadata synchronized with the latest loaded state
+  useEffect(() => {
+    if (!state) return
+    setLockMeta({
+      isLocked: false,
+      hasPinLock: state.settings.hasPinLock,
+      windowsHelloAvailable: state.windowsHelloAvailable,
+      windowsHelloEnabled: state.settings.windowsHelloEnabled,
+      theme: state.settings.theme
+    })
+  }, [
+    state,
+    state?.settings.hasPinLock,
+    state?.settings.windowsHelloEnabled,
+    state?.settings.theme,
+    state?.windowsHelloAvailable
+  ])
+
   const lockNow = useCallback(async () => {
     if (!(state?.settings.hasPinLock ?? lockMeta?.hasPinLock)) return
+    if (state) {
+      setLockMeta({
+        isLocked: true,
+        hasPinLock: state.settings.hasPinLock,
+        windowsHelloAvailable: state.windowsHelloAvailable,
+        windowsHelloEnabled: state.settings.windowsHelloEnabled,
+        theme: state.settings.theme
+      })
+    }
     await window.api.lockApp()
     setIsLocked(true)
     setState(null)
-  }, [state?.settings.hasPinLock, lockMeta?.hasPinLock])
+  }, [state, lockMeta?.hasPinLock])
 
   const handleUpdateSettings = useCallback(async (partial: Partial<AppSettings>) => {
     const next = await window.api.updateSettings(partial)
