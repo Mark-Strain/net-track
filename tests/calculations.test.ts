@@ -19,7 +19,8 @@ import {
   detectCheckInAnomalies,
   formatInterestRate,
   getUkTaxYearInfo,
-  getUkTaxYearStartMonth
+  getUkTaxYearStartMonth,
+  monthDiff
 } from '../src/shared/calculations'
 import {
   Account,
@@ -564,5 +565,106 @@ describe('Net Worth, UK Lenses, LTV, Milestones & Forecasting Engine', () => {
     expect(formatInterestRate(4.29)).toBe('4.29%')
     expect(formatInterestRate(0)).toBe('0%')
     expect(formatInterestRate(null)).toBe('')
+  })
+
+  it('computes monthDiff accurately and scales milestone ETAs by elapsed calendar months when months are skipped', () => {
+    expect(monthDiff('2026-01-01', '2026-04-01')).toBe(3)
+    expect(monthDiff('2025-11-01', '2026-02-01')).toBe(3)
+    expect(monthDiff('2026-04-01', '2026-01-01')).toBe(-3)
+
+    const acc = makeAccount('cash', 'Savings', 'asset', 'Savings', 0)
+    const snaps: MonthlySnapshot[] = [
+      { month: '2026-01-01', notes: '', updatedAt: '' },
+      { month: '2026-04-01', notes: '', updatedAt: '' } // 3-month gap
+    ]
+    const bals: AccountBalance[] = [
+      { month: '2026-01-01', accountId: 'cash', amountPence: 10000_00, note: '', updatedAt: '' },
+      { month: '2026-04-01', accountId: 'cash', amountPence: 13000_00, note: '', updatedAt: '' }
+    ]
+    const ms: Milestone[] = [
+      {
+        id: 'm1',
+        title: '£16k Goal',
+        targetPence: 16000_00,
+        targetType: 'net_worth',
+        targetRef: '',
+        color: '#10b981',
+        createdAt: ''
+      }
+    ]
+
+    const [status] = computeMilestoneStatuses(ms, [acc], snaps, bals)
+    // £3,000 over 3 calendar months = £1,000/mo; remaining £3,000 => 3 months => 2026-07-01
+    expect(status.avgMonthlyGainPence).toBe(1000_00)
+    expect(status.monthsRemaining).toBe(3)
+    expect(status.estimatedMonth).toBe('2026-07-01')
+  })
+
+  it('does not spike portfolio totalEquityDeltaPence when a brand-new property has no previous month', () => {
+    const p1Asset = makeAccount('p1-a', 'Home', 'asset', 'Property', 0)
+    const p2Asset = makeAccount('p2-a', 'New Flat', 'asset', 'Property', 1)
+    const props: Property[] = [
+      {
+        id: 'prop-1',
+        name: 'Home',
+        address: '',
+        valuationSource: '',
+        color: '#f59e0b',
+        owner: 'me',
+        ownershipShare: 100,
+        assetAccountId: 'p1-a',
+        mortgageAccountId: null,
+        hasMortgage: false,
+        mortgageLender: '',
+        mortgageDealType: '',
+        interestRatePercent: null,
+        dealLengthMonths: null,
+        dealStartDate: '',
+        dealEndDate: '',
+        monthlyPaymentPence: null,
+        remainingTermMonths: null,
+        displayOrder: 0,
+        isArchived: false,
+        createdAt: '',
+        updatedAt: ''
+      },
+      {
+        id: 'prop-2',
+        name: 'New Flat',
+        address: '',
+        valuationSource: '',
+        color: '#10b981',
+        owner: 'me',
+        ownershipShare: 100,
+        assetAccountId: 'p2-a',
+        mortgageAccountId: null,
+        hasMortgage: false,
+        mortgageLender: '',
+        mortgageDealType: '',
+        interestRatePercent: null,
+        dealLengthMonths: null,
+        dealStartDate: '',
+        dealEndDate: '',
+        monthlyPaymentPence: null,
+        remainingTermMonths: null,
+        displayOrder: 1,
+        isArchived: false,
+        createdAt: '',
+        updatedAt: ''
+      }
+    ]
+    const snaps: MonthlySnapshot[] = [
+      { month: '2026-11-01', notes: '', updatedAt: '' },
+      { month: '2026-12-01', notes: '', updatedAt: '' }
+    ]
+    const bals: AccountBalance[] = [
+      { month: '2026-11-01', accountId: 'p1-a', amountPence: 300000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'p1-a', amountPence: 302000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'p2-a', amountPence: 200000_00, note: '', updatedAt: '' }
+    ]
+    const summaries = buildMonthlySummaries([p1Asset, p2Asset], snaps, bals)
+    const portfolio = computePropertyPortfolioSummary(props, summaries[1])!
+    // Only prop-1 had a previous month (+£2,000); prop-2's £200k shouldn't count as a 1-month gain
+    expect(portfolio.totalEquityDeltaPence).toBe(2000_00)
   })
 })

@@ -46,7 +46,8 @@ import {
   applyScopeFilters,
   buildMonthlySummaries,
   computeMilestoneStatuses,
-  computeWealthProjection
+  computeWealthProjection,
+  monthDiff
 } from '@shared/calculations'
 
 interface GoalsPageProps {
@@ -120,9 +121,9 @@ export const GoalsPage: React.FC<GoalsPageProps> = ({
   const trailingMonthlyGainPence = useMemo(() => {
     if (projectionSummaries.length < 2) return 1000_00
     const recent = projectionSummaries.slice(-7)
-    const steps = recent.length - 1
+    const elapsedMonths = Math.max(1, monthDiff(recent[0].month, recent[recent.length - 1].month))
     const diff = recent[recent.length - 1].netWorthPence - recent[0].netWorthPence
-    return Math.max(0, Math.round(diff / steps))
+    return Math.max(0, Math.round(diff / elapsedMonths))
   }, [projectionSummaries])
 
   const [monthlyContribInput, setMonthlyContribInput] = useState<string>(() =>

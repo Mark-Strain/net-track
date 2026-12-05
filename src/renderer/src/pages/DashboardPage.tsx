@@ -295,15 +295,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     const upToActive = endIdx >= 0 ? summaries.slice(0, endIdx + 1) : summaries
     if (upToActive.length === 0) return []
 
-    if (rangeFilter === '6m') return upToActive.slice(-6)
-    if (rangeFilter === '1y') return upToActive.slice(-12)
+    const latestMonth = upToActive[upToActive.length - 1].month
+    if (rangeFilter === '6m') {
+      const sixMonthsAgo = shiftMonth(latestMonth, -6)
+      return upToActive.filter((s) => s.month >= sixMonthsAgo)
+    }
+    if (rangeFilter === '1y') {
+      const twelveMonthsAgo = shiftMonth(latestMonth, -12)
+      return upToActive.filter((s) => s.month >= twelveMonthsAgo)
+    }
     if (rangeFilter === 'ytd') {
-      const latestYear = upToActive[upToActive.length - 1].month.slice(0, 4)
+      const latestYear = latestMonth.slice(0, 4)
       const prevDec = `${Number(latestYear) - 1}-12-01`
       return upToActive.filter((s) => s.month === prevDec || s.month.startsWith(latestYear))
     }
     if (rangeFilter === 'ty') {
-      const latestMonth = upToActive[upToActive.length - 1].month
       const tyStart = getUkTaxYearStartMonth(latestMonth)
       return upToActive.filter((s) => s.month >= tyStart)
     }

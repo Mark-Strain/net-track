@@ -13,7 +13,17 @@ import {
   TaxYearAllowance,
   WealthLens
 } from './types'
-import { parseGBPToPence, shiftMonth } from './currency'
+import { normalizeMonthKey, parseGBPToPence, shiftMonth } from './currency'
+
+export function monthDiff(startMonthKey: string, endMonthKey: string): number {
+  const start = normalizeMonthKey(startMonthKey)
+  const end = normalizeMonthKey(endMonthKey)
+  const startYear = Number(start.slice(0, 4))
+  const startMonth = Number(start.slice(5, 7))
+  const endYear = Number(end.slice(0, 4))
+  const endMonth = Number(end.slice(5, 7))
+  return (endYear - startYear) * 12 + (endMonth - startMonth)
+}
 
 export function calculatePercentChange(
   currentPence: number,
@@ -832,7 +842,7 @@ export function computeMortgageDealStatus(
     }
   }
 
-  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   const msPerDay = 86_400_000
   const daysRemaining = Math.round((endDate.getTime() - todayUtc) / msPerDay)
   const monthsRemaining = Math.round((daysRemaining / 30.4375) * 10) / 10
@@ -1012,6 +1022,8 @@ export function computePropertyPortfolioSummary(
   let prevTotalPropertyPence = 0
   let prevTotalMortgagePence = 0
   let hasAnyPrev = false
+  let totalEquityDeltaSum = 0
+  let hasAnyEquityDelta = false
   let weightedRateNumerator = 0
   let weightedRateDenominator = 0
   let totalMonthlyPaymentPence = 0
@@ -1083,6 +1095,10 @@ export function computePropertyPortfolioSummary(
 
     totalPropertyValuePence += propertyValuePence
     totalMortgageBalancePence += mortgageBalancePence
+    if (equityDeltaPence !== null) {
+      totalEquityDeltaSum += equityDeltaPence
+      hasAnyEquityDelta = true
+    }
     if (hasPrev) {
       prevTotalPropertyPence += prevVal ?? 0
       prevTotalMortgagePence += prevMort ?? 0
@@ -1127,9 +1143,7 @@ export function computePropertyPortfolioSummary(
   }
 
   const totalEquityPence = totalPropertyValuePence - totalMortgageBalancePence
-  const prevTotalEquityPence = hasAnyPrev ? prevTotalPropertyPence - prevTotalMortgagePence : null
-  const totalEquityDeltaPence =
-    prevTotalEquityPence !== null ? totalEquityPence - prevTotalEquityPence : null
+  const totalEquityDeltaPence = hasAnyEquityDelta ? totalEquityDeltaSum : null
 
   const {
     ltvPercent: weightedLtvPercent,
@@ -1298,9 +1312,12 @@ export function computeMilestoneStatuses(
       const recentSlice = series.slice(-7)
       let avgMonthlyPaydown: number | null = null
       if (recentSlice.length >= 2) {
-        const steps = recentSlice.length - 1
+        const elapsedMonths = Math.max(
+          1,
+          monthDiff(recentSlice[0].month, recentSlice[recentSlice.length - 1].month)
+        )
         const reduction = recentSlice[0].valuePence - recentSlice[recentSlice.length - 1].valuePence
-        avgMonthlyPaydown = Math.round(reduction / steps)
+        avgMonthlyPaydown = Math.round(reduction / elapsedMonths)
       }
 
       let monthsRemaining: number | null = null
@@ -1346,9 +1363,12 @@ export function computeMilestoneStatuses(
     const recentSlice = series.slice(-7)
     let avgMonthlyGainPence: number | null = null
     if (recentSlice.length >= 2) {
-      const steps = recentSlice.length - 1
+      const elapsedMonths = Math.max(
+        1,
+        monthDiff(recentSlice[0].month, recentSlice[recentSlice.length - 1].month)
+      )
       const gain = recentSlice[recentSlice.length - 1].valuePence - recentSlice[0].valuePence
-      avgMonthlyGainPence = Math.round(gain / steps)
+      avgMonthlyGainPence = Math.round(gain / elapsedMonths)
     }
 
     let monthsRemaining: number | null = null

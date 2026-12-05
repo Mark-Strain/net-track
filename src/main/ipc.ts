@@ -30,6 +30,13 @@ import {
   UpsertTaxYearAllowanceInput
 } from '../shared/types'
 
+function getLocalIsoDate(now: Date = new Date()): string {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
 export function registerIpcHandlers(
   repo: NetTrackRepository,
   getMainWindow: () => BrowserWindow | null
@@ -264,7 +271,7 @@ export function registerIpcHandlers(
     try {
       assertUnlocked()
       const win = getMainWindow()
-      const today = new Date().toISOString().slice(0, 10)
+      const today = getLocalIsoDate()
       const res = await dialog.showSaveDialog(win ?? undefined!, {
         title: 'Export NetTrack JSON Backup',
         defaultPath: `net-track-backup-${today}.json`,
@@ -320,7 +327,7 @@ export function registerIpcHandlers(
       try {
         assertUnlocked()
         const win = getMainWindow()
-        const today = new Date().toISOString().slice(0, 10)
+        const today = getLocalIsoDate()
         const suffix = mode === 'wide' ? 'matrix' : 'ledger'
         const res = await dialog.showSaveDialog(win ?? undefined!, {
           title: 'Export NetTrack CSV',
