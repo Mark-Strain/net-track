@@ -64,11 +64,13 @@ export function parseJsonBackup(rawJson: string): JsonBackupFile {
   }
 }
 
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
+function escapeCsvCell(value: string, neutralizeFormula = false): string {
+  const safe =
+    neutralizeFormula && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`
   }
-  return value
+  return safe
 }
 
 export function parseCsvRows(csvText: string): string[][] {
@@ -140,20 +142,20 @@ export function serializeStateToCsv(state: AppStatePayload, mode: 'wide' | 'long
 
   if (mode === 'wide') {
     const header = ['Account Name', 'Type', 'Category', 'Institution', ...months]
-    const lines = [header.map(escapeCsvCell).join(',')]
+    const lines = [header.map((h) => escapeCsvCell(h)).join(',')]
 
     for (const acc of state.accounts) {
       const cells = [
-        acc.name,
-        acc.type,
-        acc.category,
-        acc.institution,
+        escapeCsvCell(acc.name, true),
+        escapeCsvCell(acc.type),
+        escapeCsvCell(acc.category, true),
+        escapeCsvCell(acc.institution, true),
         ...months.map((m) => {
           const entry = balMap.get(`${m}::${acc.id}`)
-          return entry !== undefined ? penceToInputString(entry.amountPence) : ''
+          return escapeCsvCell(entry !== undefined ? penceToInputString(entry.amountPence) : '')
         })
       ]
-      lines.push(cells.map(escapeCsvCell).join(','))
+      lines.push(cells.join(','))
     }
     return lines.join('\r\n')
   }
@@ -169,7 +171,7 @@ export function serializeStateToCsv(state: AppStatePayload, mode: 'wide' | 'long
     'Balance GBP',
     'Note'
   ]
-  const lines = [header.map(escapeCsvCell).join(',')]
+  const lines = [header.map((h) => escapeCsvCell(h)).join(',')]
 
   const sortedBalances = [...state.balances].sort((a, b) =>
     a.month !== b.month ? a.month.localeCompare(b.month) : a.accountId.localeCompare(b.accountId)
@@ -179,15 +181,15 @@ export function serializeStateToCsv(state: AppStatePayload, mode: 'wide' | 'long
     const acc = accById.get(bal.accountId)
     if (!acc) continue
     const cells = [
-      bal.month,
-      acc.name,
-      acc.type,
-      acc.category,
-      acc.institution,
-      penceToInputString(bal.amountPence),
-      bal.note
+      escapeCsvCell(bal.month),
+      escapeCsvCell(acc.name, true),
+      escapeCsvCell(acc.type),
+      escapeCsvCell(acc.category, true),
+      escapeCsvCell(acc.institution, true),
+      escapeCsvCell(penceToInputString(bal.amountPence)),
+      escapeCsvCell(bal.note, true)
     ]
-    lines.push(cells.map(escapeCsvCell).join(','))
+    lines.push(cells.join(','))
   }
 
   return lines.join('\r\n')
@@ -229,8 +231,13 @@ export function parseCsvImport(
 
   const accounts = [...existingState.accounts]
   const accountByName = new Map<string, Account>()
+  const accountByNameAndType = new Map<string, Account>()
   for (const acc of accounts) {
-    accountByName.set(acc.name.trim().toLowerCase(), acc)
+    const nameKey = acc.name.trim().toLowerCase()
+    if (!accountByName.has(nameKey)) {
+      accountByName.set(nameKey, acc)
+    }
+    accountByNameAndType.set(`${nameKey}::${acc.type}`, acc)
   }
 
   const snapshotMap = new Map<string, MonthlySnapshot>()
@@ -251,17 +258,23 @@ export function parseCsvImport(
     nameRaw: string,
     typeRaw: string,
     categoryRaw: string,
-    institutionRaw: string
+    institutionRaw: string,
+    hasTypeColumn = true
   ): Account => {
     const name = nameRaw.trim()
     const key = name.toLowerCase()
-    const existing = accountByName.get(key)
-    if (existing) return existing
-
     const type: 'asset' | 'liability' =
       typeRaw.trim().toLowerCase().startsWith('liab') || typeRaw.trim().toLowerCase() === 'debt'
         ? 'liability'
         : 'asset'
+
+    const existing = hasTypeColumn
+      ? (accountByNameAndType.get(`${key}::${type}`) ?? accountByName.get(key))
+      : accountByName.get(key)
+    if (existing && (!hasTypeColumn || existing.type === type)) {
+      return existing
+    }
+
     const category = categoryRaw.trim() || (type === 'asset' ? 'Other Asset' : 'Other Liability')
 
     const created: Account = {
@@ -281,7 +294,10 @@ export function parseCsvImport(
       updatedAt: now
     }
     accounts.push(created)
-    accountByName.set(key, created)
+    if (!accountByName.has(key)) {
+      accountByName.set(key, created)
+    }
+    accountByNameAndType.set(`${key}::${type}`, created)
     newAccountCount++
     return created
   }
@@ -332,7 +348,8 @@ export function parseCsvImport(
         nameVal,
         typeColIdx !== -1 ? (row[typeColIdx] ?? '') : 'asset',
         catColIdx !== -1 ? (row[catColIdx] ?? '') : '',
-        instColIdx !== -1 ? (row[instColIdx] ?? '') : ''
+        instColIdx !== -1 ? (row[instColIdx] ?? '') : '',
+        typeColIdx !== -1
       )
 
       if (!snapshotMap.has(month)) {
@@ -378,7 +395,8 @@ export function parseCsvImport(
         nameVal,
         typeColIdx !== -1 ? (row[typeColIdx] ?? '') : 'asset',
         catColIdx !== -1 ? (row[catColIdx] ?? '') : '',
-        instColIdx !== -1 ? (row[instColIdx] ?? '') : ''
+        instColIdx !== -1 ? (row[instColIdx] ?? '') : '',
+        typeColIdx !== -1
       )
 
       for (const { colIdx, month } of monthCols) {
@@ -390,11 +408,12 @@ export function parseCsvImport(
         if (!snapshotMap.has(month)) {
           snapshotMap.set(month, { month, notes: '', updatedAt: now })
         }
-        balanceMap.set(`${month}::${acc.id}`, {
+        const balKey = `${month}::${acc.id}`
+        balanceMap.set(balKey, {
           month,
           accountId: acc.id,
           amountPence: pence,
-          note: '',
+          note: balanceMap.get(balKey)?.note ?? '',
           updatedAt: now
         })
         touchedMonths.add(month)

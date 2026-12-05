@@ -386,6 +386,9 @@ export function registerIpcHandlers(
         milestones: repo.listMilestones(),
         taxYearAllowances: repo.listTaxYearAllowances()
       })
+      if (repo.getDatabasePath() !== ':memory:') {
+        repo.runAutoBackupIfEnabled(false)
+      }
       return {
         success: true,
         importedAccounts: merged.importedAccounts,

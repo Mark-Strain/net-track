@@ -79,11 +79,13 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
   const [pensionInput, setPensionInput] = useState('')
   const [pensionLimitInput, setPensionLimitInput] = useState('')
   const [savingAllowance, setSavingAllowance] = useState(false)
+  const [allowanceError, setAllowanceError] = useState<string | null>(null)
 
   // Inline editor state for Monthly Essential Expenses (Emergency Fund Runway)
   const [editingExpenses, setEditingExpenses] = useState(false)
   const [expensesInput, setExpensesInput] = useState('')
   const [savingExpenses, setSavingExpenses] = useState(false)
+  const [expensesError, setExpensesError] = useState<string | null>(null)
 
   const loadAllowanceIntoForm = (targetOwner: 'me' | 'partner') => {
     const existing = taxYearAllowances.find(
@@ -101,23 +103,34 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
   const openAllowanceEditor = () => {
     const defaultOwner = ownerFilter === 'partner' ? 'partner' : 'me'
     loadAllowanceIntoForm(defaultOwner)
+    setAllowanceError(null)
     setEditingAllowance(true)
   }
 
   const handleSaveAllowance = async (e: React.FormEvent) => {
     e.preventDefault()
+    setAllowanceError(null)
+    const parseNonEmpty = (raw: string, fallback: number): number | null => {
+      if (raw.trim() === '') return fallback
+      return parseGBPToPence(raw)
+    }
+    const isaUsed = parseNonEmpty(isaInput, 0)
+    const lisaUsed = parseNonEmpty(lisaInput, 0)
+    const pensionUsed = parseNonEmpty(pensionInput, 0)
+    const pensionLimit = parseNonEmpty(pensionLimitInput, UK_DEFAULT_PENSION_LIMIT_PENCE)
+    if (isaUsed === null || lisaUsed === null || pensionUsed === null || pensionLimit === null) {
+      setAllowanceError('Please enter valid £ amounts (or clear a field for £0).')
+      return
+    }
     setSavingAllowance(true)
     try {
       await onUpsertTaxYearAllowance({
         taxYear: allowanceSummary.info.taxYear,
         owner: editOwner,
-        isaUsedPence: Math.max(0, parseGBPToPence(isaInput) ?? 0),
-        lisaUsedPence: Math.max(0, parseGBPToPence(lisaInput) ?? 0),
-        pensionUsedPence: Math.max(0, parseGBPToPence(pensionInput) ?? 0),
-        pensionLimitPence: Math.max(
-          0,
-          parseGBPToPence(pensionLimitInput) ?? UK_DEFAULT_PENSION_LIMIT_PENCE
-        )
+        isaUsedPence: Math.max(0, isaUsed),
+        lisaUsedPence: Math.max(0, lisaUsed),
+        pensionUsedPence: Math.max(0, pensionUsed),
+        pensionLimitPence: Math.max(0, pensionLimit)
       })
       setEditingAllowance(false)
     } finally {
@@ -131,15 +144,22 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
         ? penceToInputString(settings.monthlyEssentialExpensesPence)
         : ''
     )
+    setExpensesError(null)
     setEditingExpenses(true)
   }
 
   const handleSaveExpenses = async (e: React.FormEvent) => {
     e.preventDefault()
+    setExpensesError(null)
+    const trimmed = expensesInput.trim()
+    const parsed = trimmed === '' ? 0 : parseGBPToPence(trimmed)
+    if (parsed === null) {
+      setExpensesError('Please enter a valid monthly £ amount (or leave blank to clear).')
+      return
+    }
     setSavingExpenses(true)
     try {
-      const parsed = expensesInput.trim() === '' ? 0 : Math.max(0, parseGBPToPence(expensesInput) ?? 0)
-      await onUpdateSettings({ monthlyEssentialExpensesPence: parsed })
+      await onUpdateSettings({ monthlyEssentialExpensesPence: Math.max(0, parsed) })
       setEditingExpenses(false)
     } finally {
       setSavingExpenses(false)
@@ -291,6 +311,12 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
                 />
               </div>
             </div>
+
+            {allowanceError && (
+              <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                {allowanceError}
+              </p>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -538,6 +564,11 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
                 />
               </div>
             </div>
+            {expensesError && (
+              <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                {expensesError}
+              </p>
+            )}
             <div className="flex justify-end">
               <button
                 type="submit"

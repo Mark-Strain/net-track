@@ -244,9 +244,16 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const moveAccount = async (group: Account[], idx: number, direction: -1 | 1) => {
     const targetIdx = idx + direction
     if (targetIdx < 0 || targetIdx >= group.length) return
-    const copy = [...group]
-    const [item] = copy.splice(idx, 1)
-    copy.splice(targetIdx, 0, item)
+    const itemA = group[idx]
+    const itemB = group[targetIdx]
+    const sameTypeAll = accounts.filter((a) => a.type === itemA.type)
+    const fullIdxA = sameTypeAll.findIndex((a) => a.id === itemA.id)
+    const fullIdxB = sameTypeAll.findIndex((a) => a.id === itemB.id)
+    if (fullIdxA === -1 || fullIdxB === -1) return
+    const copy = [...sameTypeAll]
+    const temp = copy[fullIdxA]
+    copy[fullIdxA] = copy[fullIdxB]
+    copy[fullIdxB] = temp
     await onReorderAccounts(copy.map((a) => a.id))
   }
 

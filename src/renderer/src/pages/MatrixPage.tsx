@@ -112,6 +112,7 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
   const [showCategorySubtotals, setShowCategorySubtotals] = useState(false)
   const [editingCell, setEditingCell] = useState<{ month: string; accountId: string } | null>(null)
   const [editValue, setEditValue] = useState<string>('')
+  const [editError, setEditError] = useState(false)
   const [savingCell, setSavingCell] = useState(false)
 
   const hasMultiOwnerAccounts = useMemo(
@@ -195,25 +196,37 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
     const raw = rawBalanceLookup.get(`${month}::${acc.id}`)
     setEditingCell({ month, accountId: acc.id })
     setEditValue(raw ? penceToInputString(raw.amountPence) : '')
+    setEditError(false)
   }
 
   const commitInlineEdit = async () => {
     if (!editingCell || savingCell) return
     const { month, accountId } = editingCell
     const trimmed = editValue.trim()
+    if (trimmed !== '') {
+      const parsed = parseGBPToPence(trimmed)
+      if (parsed === null) {
+        setEditError(true)
+        return
+      }
+      setSavingCell(true)
+      try {
+        await onUpsertSingleBalance({ month, accountId, amountPence: parsed })
+      } finally {
+        setSavingCell(false)
+        setEditingCell(null)
+        setEditError(false)
+      }
+      return
+    }
+
     setSavingCell(true)
     try {
-      if (trimmed === '') {
-        await onUpsertSingleBalance({ month, accountId, amountPence: null })
-      } else {
-        const parsed = parseGBPToPence(trimmed)
-        if (parsed !== null) {
-          await onUpsertSingleBalance({ month, accountId, amountPence: parsed })
-        }
-      }
+      await onUpsertSingleBalance({ month, accountId, amountPence: null })
     } finally {
       setSavingCell(false)
       setEditingCell(null)
+      setEditError(false)
     }
   }
 
@@ -228,7 +241,11 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
           inputMode="decimal"
           autoFocus
           value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
+          title={editError ? 'Invalid £ amount or expression (press Escape to cancel)' : undefined}
+          onChange={(e) => {
+            setEditValue(e.target.value)
+            if (editError) setEditError(false)
+          }}
           onBlur={commitInlineEdit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
@@ -236,11 +253,16 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
               commitInlineEdit()
             } else if (e.key === 'Escape') {
               e.preventDefault()
+              setEditError(false)
               setEditingCell(null)
             }
           }}
           placeholder="0.00"
-          className="w-24 rounded-md border border-emerald-500 bg-white dark:bg-slate-950 px-1.5 py-0.5 text-right text-xs font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          className={`w-24 rounded-md border bg-white dark:bg-slate-950 px-1.5 py-0.5 text-right text-xs font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 ${
+            editError
+              ? 'border-rose-500 focus:ring-rose-500'
+              : 'border-emerald-500 focus:ring-emerald-500'
+          }`}
         />
       )
     }

@@ -83,7 +83,17 @@ function normalizeMortgageDealType(raw: unknown): MortgageDealType {
 function normalizeIsoDate(raw: unknown): string {
   if (typeof raw !== 'string') return ''
   const trimmed = raw.trim()
-  return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed)
+  if (!match) return ''
+  const y = Number(match[1])
+  const m = Number(match[2])
+  const d = Number(match[3])
+  if (m < 1 || m > 12 || d < 1 || d > 31) return ''
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return ''
+  }
+  return trimmed
 }
 
 function normalizeNullablePositiveInt(raw: unknown): number | null {
@@ -1115,6 +1125,9 @@ export class NetTrackRepository {
   deleteMonthlySnapshot(monthInput: string): AppStatePayload {
     const month = normalizeMonthKey(monthInput)
     this.db.prepare(`DELETE FROM monthly_snapshots WHERE month = ?`).run(month)
+    if (this.dbPath !== ':memory:') {
+      this.runAutoBackupIfEnabled(false)
+    }
     return this.getState()
   }
 
@@ -1290,13 +1303,15 @@ export class NetTrackRepository {
             prop.updatedAt || new Date().toISOString()
           )
         }
-      } else {
-        migrateLegacyPropertyAccounts(this.db)
       }
+      migrateLegacyPropertyAccounts(this.db)
 
       const insertSnap = this.db.prepare(
         `INSERT INTO monthly_snapshots (month, notes, updated_at)
-         VALUES (?, ?, ?)`
+         VALUES (?, ?, ?)
+         ON CONFLICT(month) DO UPDATE SET
+           notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE monthly_snapshots.notes END,
+           updated_at = excluded.updated_at`
       )
       const seenMonths = new Set<string>()
       for (const snap of payload.snapshots) {
@@ -1310,6 +1325,7 @@ export class NetTrackRepository {
          VALUES (?, ?, ?, ?, ?)`
       )
       for (const bal of payload.balances) {
+        if (!accountIds.has(bal.accountId)) continue
         const m = normalizeMonthKey(bal.month)
         if (!seenMonths.has(m)) {
           seenMonths.add(m)

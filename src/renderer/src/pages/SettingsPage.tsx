@@ -341,6 +341,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 type="button"
                 onClick={async () => {
                   const trimmed = essentialExpensesInput.trim()
+                  if (trimmed !== '' && parseGBPToPence(trimmed) === null) {
+                    setStatusMessage({
+                      tone: 'error',
+                      text: 'Please enter a valid monthly £ amount (or leave blank to clear).'
+                    })
+                    return
+                  }
                   const pence = trimmed === '' ? 0 : Math.max(0, parseGBPToPence(trimmed) ?? 0)
                   await onUpdateSettings({ monthlyEssentialExpensesPence: pence })
                   setEssentialExpensesInput(pence > 0 ? penceToInputString(pence) : '')

@@ -152,18 +152,13 @@ function runMigrations(db: DatabaseSync): void {
  * into unified Property records when upgrading an older NetTrack database or restoring a v1/v2 backup.
  */
 export function migrateLegacyPropertyAccounts(db: DatabaseSync): void {
-  const existingPropCountRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM properties`)
-    .get() as Record<string, unknown> | undefined
-  if (Number(existingPropCountRow?.cnt ?? 0) > 0) {
-    return
-  }
-
   const propAssets = db
     .prepare(
       `SELECT id, name, institution, color, owner, ownership_share, display_order, is_archived, created_at, updated_at
        FROM accounts
-       WHERE type = 'asset' AND category = 'Property'
+       WHERE type = 'asset'
+         AND category = 'Property'
+         AND id NOT IN (SELECT asset_account_id FROM properties)
        ORDER BY display_order ASC, name ASC`
     )
     .all() as Array<Record<string, unknown>>
@@ -176,10 +171,17 @@ export function migrateLegacyPropertyAccounts(db: DatabaseSync): void {
     .prepare(
       `SELECT id, name, institution, owner, ownership_share, display_order, is_archived
        FROM accounts
-       WHERE type = 'liability' AND category = 'Mortgage'
+       WHERE type = 'liability'
+         AND category = 'Mortgage'
+         AND id NOT IN (SELECT mortgage_account_id FROM properties WHERE mortgage_account_id IS NOT NULL)
        ORDER BY display_order ASC, name ASC`
     )
     .all() as Array<Record<string, unknown>>
+
+  const maxOrderRow = db
+    .prepare(`SELECT COALESCE(MAX(display_order), -1) AS max_order FROM properties`)
+    .get() as Record<string, unknown> | undefined
+  let nextOrder = Number(maxOrderRow?.max_order ?? -1) + 1
 
   const usedMortgageIds = new Set<string>()
   const insertProp = db.prepare(
@@ -193,7 +195,7 @@ export function migrateLegacyPropertyAccounts(db: DatabaseSync): void {
      ) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, NULL, '', '', NULL, NULL, ?, ?, ?, ?)`
   )
 
-  propAssets.forEach((asset, idx) => {
+  propAssets.forEach((asset) => {
     // Match first unused mortgage with same owner, or fall back to first unused mortgage
     const matchedMortgage =
       mortgages.find(
@@ -219,7 +221,7 @@ export function migrateLegacyPropertyAccounts(db: DatabaseSync): void {
       mortgageId,
       mortgageId ? 1 : 0,
       mortgageLender,
-      idx,
+      nextOrder++,
       Number(asset.is_archived ?? 0),
       String(asset.created_at),
       String(asset.updated_at)

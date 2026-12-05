@@ -367,4 +367,67 @@ describe('SQLite Repository, Milestones, Security & Rolling Backups', () => {
     db.close()
     db2.close()
   })
+
+  it('skips orphaned balances, deduplicates normalized snapshot months, preserves wide CSV notes, and rejects invalid ISO dates', () => {
+    const db = openSqliteDatabase(':memory:')
+    const repo = new NetTrackRepository(db, ':memory:')
+
+    const baseAcc = repo.createAccount({
+      name: 'Main Savings',
+      type: 'asset',
+      category: 'Savings'
+    }).accounts[0]
+
+    // Backup with orphaned balance, duplicate normalized snapshot months ('2026-04' + '2026-04-01'), and invalid ISO deal date
+    const restored = repo.replaceWithBackup({
+      accounts: [baseAcc],
+      properties: [
+        {
+          id: 'p1',
+          name: 'Invalid Date Home',
+          address: '',
+          valuationSource: '',
+          color: '#f59e0b',
+          owner: 'me',
+          ownershipShare: 100,
+          assetAccountId: baseAcc.id,
+          mortgageAccountId: null,
+          hasMortgage: false,
+          mortgageLender: '',
+          mortgageDealType: '',
+          interestRatePercent: null,
+          dealLengthMonths: null,
+          dealStartDate: '2026-02-31', // invalid calendar date
+          dealEndDate: '2026-04-30',
+          monthlyPaymentPence: null,
+          remainingTermMonths: null,
+          displayOrder: 0,
+          isArchived: false,
+          createdAt: '',
+          updatedAt: ''
+        }
+      ],
+      snapshots: [
+        { month: '2026-04', notes: 'April note', updatedAt: '' },
+        { month: '2026-04-01', notes: '', updatedAt: '' }
+      ],
+      balances: [
+        { month: '2026-04-01', accountId: baseAcc.id, amountPence: 5000_00, note: 'Kept note', updatedAt: '' },
+        { month: '2026-04-01', accountId: 'non-existent-id', amountPence: 999_00, note: '', updatedAt: '' }
+      ]
+    })
+
+    expect(restored.snapshots).toHaveLength(1)
+    expect(restored.snapshots[0].notes).toBe('April note')
+    expect(restored.balances).toHaveLength(1)
+    expect(restored.properties[0].dealStartDate).toBe('')
+    expect(restored.properties[0].dealEndDate).toBe('2026-04-30')
+
+    // Wide CSV re-import preserves existing notes
+    const wideCsv = serializeStateToCsv(restored, 'wide')
+    const reimported = parseCsvImport(wideCsv, restored)
+    expect(reimported.balances[0].note).toBe('Kept note')
+
+    db.close()
+  })
 })

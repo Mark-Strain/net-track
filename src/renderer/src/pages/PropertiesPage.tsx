@@ -137,6 +137,7 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
   const [editingProperty, setEditingProperty] = useState<Property | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [savingForm, setSavingForm] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
   // Modal Form State
   const [formName, setFormName] = useState('')
@@ -246,6 +247,7 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
   }
 
   const openCreateModal = () => {
+    setFormError(null)
     setEditingProperty(null)
     setFormName('')
     setFormAddress('')
@@ -269,6 +271,7 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
   }
 
   const openEditModal = (prop: Property) => {
+    setFormError(null)
     setEditingProperty(prop)
     setFormName(prop.name)
     setFormAddress(prop.address)
@@ -369,6 +372,14 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formName.trim()) return
+    setFormError(null)
+
+    const monthlyPaymentPence =
+      formMonthlyPayment.trim() !== '' ? parseGBPToPence(formMonthlyPayment) : null
+    if (formHasMortgage && formMonthlyPayment.trim() !== '' && monthlyPaymentPence === null) {
+      setFormError('Please enter a valid monthly payment £ amount.')
+      return
+    }
 
     setSavingForm(true)
     try {
@@ -378,8 +389,6 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
           ? Number(formInterestRate)
           : null
       const dealLengthMonths = computeTotalFormMonths(formDealYears, formDealMonths)
-      const monthlyPaymentPence =
-        formMonthlyPayment.trim() !== '' ? parseGBPToPence(formMonthlyPayment) : null
       const remainingTermMonths = computeTotalFormMonths(
         formRemainingTermYears,
         formRemainingTermMonths
@@ -422,11 +431,21 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
   const moveProperty = async (idx: number, direction: -1 | 1) => {
     const targetIdx = idx + direction
     if (targetIdx < 0 || targetIdx >= visibleProperties.length) return
-    const copy = [...visibleProperties]
-    const [item] = copy.splice(idx, 1)
-    copy.splice(targetIdx, 0, item)
+    const propA = visibleProperties[idx]
+    const propB = visibleProperties[targetIdx]
+    const fullIdxA = properties.findIndex((p) => p.id === propA.id)
+    const fullIdxB = properties.findIndex((p) => p.id === propB.id)
+    if (fullIdxA === -1 || fullIdxB === -1) return
+    const copy = [...properties]
+    const temp = copy[fullIdxA]
+    copy[fullIdxA] = copy[fullIdxB]
+    copy[fullIdxB] = temp
     await onReorderProperties(copy.map((p) => p.id))
   }
+
+  const showMortgageHistoryCols =
+    Boolean(selectedProperty?.hasMortgage) ||
+    selectedHistory.some((pt) => pt.mortgageBalancePence > 0)
 
   const selectedLatest =
     selectedHistory.length > 0 ? selectedHistory[selectedHistory.length - 1] : null
@@ -1488,11 +1507,11 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
                             <tr>
                               <th className="text-left px-5 py-2.5 whitespace-nowrap">1st of Month</th>
                               <th className="text-right px-3 py-2.5 whitespace-nowrap">Value</th>
-                              {selectedProperty.hasMortgage && (
+                              {showMortgageHistoryCols && (
                                 <th className="text-right px-3 py-2.5 whitespace-nowrap">Mortgage</th>
                               )}
                               <th className="text-right px-3 py-2.5 whitespace-nowrap">Equity</th>
-                              {selectedProperty.hasMortgage && (
+                              {showMortgageHistoryCols && (
                                 <th className="text-right px-3 py-2.5 whitespace-nowrap">LTV</th>
                               )}
                               <th className="text-right px-5 py-2.5 whitespace-nowrap">Equity MoM</th>
@@ -1525,7 +1544,7 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
                                       privacyMode: settings.privacyMode
                                     })}
                                   </td>
-                                  {selectedProperty.hasMortgage && (
+                                  {showMortgageHistoryCols && (
                                     <td className="px-3 py-2.5 text-right tabular-nums text-rose-600 dark:text-rose-400">
                                       {formatGBP(pt.mortgageBalancePence, {
                                         showPence: false,
@@ -1539,7 +1558,7 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
                                       privacyMode: settings.privacyMode
                                     })}
                                   </td>
-                                  {selectedProperty.hasMortgage && (
+                                  {showMortgageHistoryCols && (
                                     <td className="px-3 py-2.5 text-right tabular-nums text-xs text-slate-500 dark:text-slate-400">
                                       {settings.privacyMode
                                         ? '••%'
@@ -2070,6 +2089,10 @@ export const PropertiesPage: React.FC<PropertiesPageProps> = ({
                   </div>
                 )}
               </div>
+
+              {formError && (
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{formError}</p>
+              )}
 
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
