@@ -34,7 +34,10 @@ import {
   isWindowsHelloSupportedPlatform,
   verifyPinCodeAsync
 } from '../services/security'
-import { performRollingAutoBackup } from '../services/autoBackup'
+import {
+  performRollingAutoBackup,
+  performRollingAutoBackupAsync
+} from '../services/autoBackup'
 
 const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
@@ -112,6 +115,9 @@ function normalizeNullableRate(raw: unknown): number | null {
 
 export class NetTrackRepository {
   private readonly defaultBackupDir: string
+  private backupTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingBackupState: AppStatePayload | null = null
+  private inFlightBackupPromise: Promise<void> | null = null
 
   constructor(
     private readonly db: DatabaseSync,
@@ -145,6 +151,50 @@ export class NetTrackRepository {
     }
   }
 
+  private mapPropertyRow(r: Record<string, unknown>): Property {
+    const owner = normalizeOwner(r.owner)
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      address: String(r.address ?? ''),
+      valuationSource: String(r.valuation_source ?? ''),
+      color: String(r.color ?? '#f59e0b'),
+      owner,
+      ownershipShare: normalizeOwnershipShare(owner, r.ownership_share),
+      assetAccountId: String(r.asset_account_id),
+      mortgageAccountId: r.mortgage_account_id ? String(r.mortgage_account_id) : null,
+      hasMortgage: Number(r.has_mortgage ?? 0) === 1,
+      mortgageLender: String(r.mortgage_lender ?? ''),
+      mortgageDealType: normalizeMortgageDealType(r.mortgage_deal_type),
+      interestRatePercent: normalizeNullableRate(r.interest_rate_percent),
+      dealLengthMonths: normalizeNullablePositiveInt(r.deal_length_months),
+      dealStartDate: normalizeIsoDate(r.deal_start_date),
+      dealEndDate: normalizeIsoDate(r.deal_end_date),
+      monthlyPaymentPence: normalizeNullablePositiveInt(r.monthly_payment_pence),
+      remainingTermMonths: normalizeNullablePositiveInt(r.remaining_term_months),
+      displayOrder: Number(r.display_order ?? 0),
+      isArchived: Number(r.is_archived ?? 0) === 1,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at)
+    }
+  }
+
+  getPropertyById(id: string): Property | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, name, address, valuation_source, color, owner, ownership_share,
+                asset_account_id, mortgage_account_id, has_mortgage,
+                mortgage_lender, mortgage_deal_type, interest_rate_percent,
+                deal_length_months, deal_start_date, deal_end_date,
+                monthly_payment_pence, remaining_term_months,
+                display_order, is_archived, created_at, updated_at
+         FROM properties
+         WHERE id = ?`
+      )
+      .get(id) as Record<string, unknown> | undefined
+    return row ? this.mapPropertyRow(row) : null
+  }
+
   listProperties(): Property[] {
     const rows = this.db
       .prepare(
@@ -159,33 +209,39 @@ export class NetTrackRepository {
       )
       .all() as Array<Record<string, unknown>>
 
-    return rows.map((r) => {
-      const owner = normalizeOwner(r.owner)
-      return {
-        id: String(r.id),
-        name: String(r.name),
-        address: String(r.address ?? ''),
-        valuationSource: String(r.valuation_source ?? ''),
-        color: String(r.color ?? '#f59e0b'),
-        owner,
-        ownershipShare: normalizeOwnershipShare(owner, r.ownership_share),
-        assetAccountId: String(r.asset_account_id),
-        mortgageAccountId: r.mortgage_account_id ? String(r.mortgage_account_id) : null,
-        hasMortgage: Number(r.has_mortgage ?? 0) === 1,
-        mortgageLender: String(r.mortgage_lender ?? ''),
-        mortgageDealType: normalizeMortgageDealType(r.mortgage_deal_type),
-        interestRatePercent: normalizeNullableRate(r.interest_rate_percent),
-        dealLengthMonths: normalizeNullablePositiveInt(r.deal_length_months),
-        dealStartDate: normalizeIsoDate(r.deal_start_date),
-        dealEndDate: normalizeIsoDate(r.deal_end_date),
-        monthlyPaymentPence: normalizeNullablePositiveInt(r.monthly_payment_pence),
-        remainingTermMonths: normalizeNullablePositiveInt(r.remaining_term_months),
-        displayOrder: Number(r.display_order ?? 0),
-        isArchived: Number(r.is_archived ?? 0) === 1,
-        createdAt: String(r.created_at),
-        updatedAt: String(r.updated_at)
-      }
-    })
+    return rows.map((r) => this.mapPropertyRow(r))
+  }
+
+  private mapAccountRow(r: Record<string, unknown>): Account {
+    const owner = normalizeOwner(r.owner)
+    const type = r.type === 'liability' ? 'liability' : 'asset'
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      type,
+      category: String(r.category),
+      institution: String(r.institution ?? ''),
+      color: String(r.color ?? '#10b981'),
+      owner,
+      ownershipShare: normalizeOwnershipShare(owner, r.ownership_share),
+      interestRatePercent: type === 'liability' ? normalizeNullableRate(r.interest_rate_percent) : null,
+      excludeFromDashboard: Number(r.exclude_from_dashboard ?? 0) === 1,
+      displayOrder: Number(r.display_order ?? 0),
+      isArchived: Number(r.is_archived ?? 0) === 1,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at)
+    }
+  }
+
+  getAccountById(id: string): Account | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, name, type, category, institution, color, owner, ownership_share, interest_rate_percent, exclude_from_dashboard, display_order, is_archived, created_at, updated_at
+         FROM accounts
+         WHERE id = ?`
+      )
+      .get(id) as Record<string, unknown> | undefined
+    return row ? this.mapAccountRow(row) : null
   }
 
   listAccounts(): Account[] {
@@ -197,26 +253,7 @@ export class NetTrackRepository {
       )
       .all() as Array<Record<string, unknown>>
 
-    return rows.map((r) => {
-      const owner = normalizeOwner(r.owner)
-      const type = r.type === 'liability' ? 'liability' : 'asset'
-      return {
-        id: String(r.id),
-        name: String(r.name),
-        type,
-        category: String(r.category),
-        institution: String(r.institution ?? ''),
-        color: String(r.color ?? '#10b981'),
-        owner,
-        ownershipShare: normalizeOwnershipShare(owner, r.ownership_share),
-        interestRatePercent: type === 'liability' ? normalizeNullableRate(r.interest_rate_percent) : null,
-        excludeFromDashboard: Number(r.exclude_from_dashboard ?? 0) === 1,
-        displayOrder: Number(r.display_order ?? 0),
-        isArchived: Number(r.is_archived ?? 0) === 1,
-        createdAt: String(r.created_at),
-        updatedAt: String(r.updated_at)
-      }
-    })
+    return rows.map((r) => this.mapAccountRow(r))
   }
 
   listSnapshots(): MonthlySnapshot[] {
@@ -249,6 +286,29 @@ export class NetTrackRepository {
     }))
   }
 
+  private mapMilestoneRow(r: Record<string, unknown>): Milestone {
+    return {
+      id: String(r.id),
+      title: String(r.title),
+      targetPence: Number(r.target_pence),
+      targetType: normalizeMilestoneTargetType(r.target_type),
+      targetRef: String(r.target_ref ?? ''),
+      color: String(r.color ?? '#10b981'),
+      createdAt: String(r.created_at)
+    }
+  }
+
+  getMilestoneById(id: string): Milestone | null {
+    const row = this.db
+      .prepare(
+        `SELECT id, title, target_pence, target_type, target_ref, color, created_at
+         FROM milestones
+         WHERE id = ?`
+      )
+      .get(id) as Record<string, unknown> | undefined
+    return row ? this.mapMilestoneRow(row) : null
+  }
+
   listMilestones(): Milestone[] {
     const rows = this.db
       .prepare(
@@ -258,15 +318,7 @@ export class NetTrackRepository {
       )
       .all() as Array<Record<string, unknown>>
 
-    return rows.map((r) => ({
-      id: String(r.id),
-      title: String(r.title),
-      targetPence: Number(r.target_pence),
-      targetType: normalizeMilestoneTargetType(r.target_type),
-      targetRef: String(r.target_ref ?? ''),
-      color: String(r.color ?? '#10b981'),
-      createdAt: String(r.created_at)
-    }))
+    return rows.map((r) => this.mapMilestoneRow(r))
   }
 
   listTaxYearAllowances(): TaxYearAllowance[] {
@@ -470,28 +522,124 @@ export class NetTrackRepository {
     return { success: true, state: this.getState() }
   }
 
-  runAutoBackupIfEnabled(force = false): ExportResult & { state?: AppStatePayload } {
-    const settings = this.getSettings()
-    if (!force && !settings.autoBackupEnabled) {
-      return { success: false, error: 'Automatic backup is disabled.' }
-    }
-    const targetDir = this.getEffectiveBackupDir()
-    if (!targetDir) {
-      return { success: false, error: 'No backup directory configured.' }
-    }
-
-    const res = performRollingAutoBackup(this.getState(), targetDir, settings.autoBackupKeepCount)
-    if (res.success && res.timestamp) {
+  private recordAutoBackupTimestamp(timestamp: string): void {
+    try {
       this.db
         .prepare(
           `INSERT INTO settings (key, value) VALUES ('lastAutoBackupAt', ?)
            ON CONFLICT(key) DO UPDATE SET value = excluded.value`
         )
-        .run(res.timestamp)
+        .run(timestamp)
+    } catch {
+      // Ignore if db already closed during shutdown
+    }
+  }
+
+  scheduleAutoBackup(state: AppStatePayload): void {
+    if (this.dbPath === ':memory:') return
+    if (!state.settings.autoBackupEnabled) return
+    const targetDir = state.settings.autoBackupDir.trim() || this.defaultBackupDir
+    if (!targetDir) return
+
+    this.pendingBackupState = state
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer)
+    }
+    this.backupTimer = setTimeout(() => {
+      this.backupTimer = null
+      void this.flushPendingAutoBackup()
+    }, 3000)
+  }
+
+  async flushPendingAutoBackup(): Promise<void> {
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer)
+      this.backupTimer = null
+    }
+    const state = this.pendingBackupState
+    if (!state) {
+      if (this.inFlightBackupPromise) {
+        await this.inFlightBackupPromise
+      }
+      return
+    }
+    this.pendingBackupState = null
+
+    if (this.inFlightBackupPromise) {
+      await this.inFlightBackupPromise
+    }
+
+    const targetDir = state.settings.autoBackupDir.trim() || this.defaultBackupDir
+    if (!targetDir) return
+
+    const run = (async () => {
+      const res = await performRollingAutoBackupAsync(
+        state,
+        targetDir,
+        state.settings.autoBackupKeepCount
+      )
+      if (res.success && res.timestamp) {
+        this.recordAutoBackupTimestamp(res.timestamp)
+      }
+    })()
+    this.inFlightBackupPromise = run
+    try {
+      await run
+    } finally {
+      if (this.inFlightBackupPromise === run) {
+        this.inFlightBackupPromise = null
+      }
+    }
+  }
+
+  flushPendingAutoBackupSync(): void {
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer)
+      this.backupTimer = null
+    }
+    const state = this.pendingBackupState
+    if (!state) return
+    this.pendingBackupState = null
+    const targetDir = state.settings.autoBackupDir.trim() || this.defaultBackupDir
+    if (!targetDir) return
+    const res = performRollingAutoBackup(
+      state,
+      targetDir,
+      state.settings.autoBackupKeepCount
+    )
+    if (res.success && res.timestamp) {
+      this.recordAutoBackupTimestamp(res.timestamp)
+    }
+  }
+
+  async runAutoBackupIfEnabled(force = false): Promise<ExportResult & { state?: AppStatePayload }> {
+    const state = this.getState()
+    if (!force && !state.settings.autoBackupEnabled) {
+      return { success: false, error: 'Automatic backup is disabled.' }
+    }
+    const targetDir = state.settings.autoBackupDir.trim() || this.defaultBackupDir
+    if (!targetDir) {
+      return { success: false, error: 'No backup directory configured.' }
+    }
+
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer)
+      this.backupTimer = null
+    }
+    this.pendingBackupState = null
+
+    const res = await performRollingAutoBackupAsync(
+      state,
+      targetDir,
+      state.settings.autoBackupKeepCount
+    )
+    if (res.success && res.timestamp) {
+      this.recordAutoBackupTimestamp(res.timestamp)
+      state.settings = { ...state.settings, lastAutoBackupAt: res.timestamp }
     }
     return {
       ...res,
-      state: this.getState()
+      state
     }
   }
 
@@ -544,7 +692,7 @@ export class NetTrackRepository {
   }
 
   updateAccount(input: UpdateAccountInput): AppStatePayload {
-    const existing = this.listAccounts().find((a) => a.id === input.id)
+    const existing = this.getAccountById(input.id)
     if (!existing) {
       throw new Error(`Account not found: ${input.id}`)
     }
@@ -765,7 +913,7 @@ export class NetTrackRepository {
   }
 
   updateProperty(input: UpdatePropertyInput): AppStatePayload {
-    const existing = this.listProperties().find((p) => p.id === input.id)
+    const existing = this.getPropertyById(input.id)
     if (!existing) {
       throw new Error(`Property not found: ${input.id}`)
     }
@@ -976,7 +1124,7 @@ export class NetTrackRepository {
   }
 
   deleteProperty(id: string): AppStatePayload {
-    const existing = this.listProperties().find((p) => p.id === id)
+    const existing = this.getPropertyById(id)
     if (!existing) {
       return this.getState()
     }
@@ -1060,11 +1208,9 @@ export class NetTrackRepository {
       }
     })
 
-    if (this.dbPath !== ':memory:') {
-      this.runAutoBackupIfEnabled(false)
-    }
-
-    return this.getState()
+    const state = this.getState()
+    this.scheduleAutoBackup(state)
+    return state
   }
 
   upsertSingleBalance(input: UpsertSingleBalanceInput): AppStatePayload {
@@ -1115,20 +1261,17 @@ export class NetTrackRepository {
       }
     })
 
-    if (this.dbPath !== ':memory:') {
-      this.runAutoBackupIfEnabled(false)
-    }
-
-    return this.getState()
+    const state = this.getState()
+    this.scheduleAutoBackup(state)
+    return state
   }
 
   deleteMonthlySnapshot(monthInput: string): AppStatePayload {
     const month = normalizeMonthKey(monthInput)
     this.db.prepare(`DELETE FROM monthly_snapshots WHERE month = ?`).run(month)
-    if (this.dbPath !== ':memory:') {
-      this.runAutoBackupIfEnabled(false)
-    }
-    return this.getState()
+    const state = this.getState()
+    this.scheduleAutoBackup(state)
+    return state
   }
 
   createMilestone(input: CreateMilestoneInput): AppStatePayload {
@@ -1160,7 +1303,7 @@ export class NetTrackRepository {
   }
 
   updateMilestone(input: UpdateMilestoneInput): AppStatePayload {
-    const existing = this.listMilestones().find((m) => m.id === input.id)
+    const existing = this.getMilestoneById(input.id)
     if (!existing) {
       throw new Error(`Milestone not found: ${input.id}`)
     }

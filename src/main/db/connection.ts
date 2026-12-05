@@ -68,7 +68,7 @@ function runMigrations(db: DatabaseSync): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_account_balances_account ON account_balances(account_id);
-    CREATE INDEX IF NOT EXISTS idx_account_balances_month ON account_balances(month);
+    DROP INDEX IF EXISTS idx_account_balances_month;
 
     CREATE TABLE IF NOT EXISTS milestones (
       id TEXT PRIMARY KEY,

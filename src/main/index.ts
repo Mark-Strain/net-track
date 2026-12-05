@@ -94,6 +94,11 @@ if (!gotTheLock) {
 
     app.on('before-quit', () => {
       try {
+        repo.flushPendingAutoBackupSync()
+      } catch {
+        // ignore backup flush errors during shutdown
+      }
+      try {
         db.close()
       } catch {
         // ignore if already closed
