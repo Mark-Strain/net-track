@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { FINANCIAL_PROVIDERS, findProvider, searchProviders } from '../src/shared/providers'
+import {
+  FINANCIAL_PROVIDERS,
+  findProvider,
+  resolveFscsBankingGroup,
+  searchProviders
+} from '../src/shared/providers'
 
 describe('providers catalog', () => {
   it('has unique ids and non-empty names', () => {
@@ -29,5 +34,80 @@ describe('providers catalog', () => {
     expect(searchProviders('amex').some((p) => p.id === 'amex')).toBe(true)
     expect(searchProviders('pension').some((p) => p.id === 'aviva')).toBe(true)
     expect(searchProviders('nationwide').map((p) => p.id)).toContain('nationwide')
+  })
+
+  it('resolves UK FSCS shared banking licence groups and normalizes provider aliases', () => {
+    // Provider alias normalization (non-shared licences)
+    expect(resolveFscsBankingGroup('Lloyds')).toEqual({
+      groupKey: 'lloyds',
+      groupName: 'Lloyds Bank',
+      brandName: 'Lloyds Bank',
+      isSharedLicence: false
+    })
+    expect(resolveFscsBankingGroup('Lloyds Bank')).toEqual(resolveFscsBankingGroup('Lloyds'))
+    expect(resolveFscsBankingGroup('Starling')).toEqual({
+      groupKey: 'starling',
+      groupName: 'Starling Bank',
+      brandName: 'Starling Bank',
+      isSharedLicence: false
+    })
+    expect(resolveFscsBankingGroup('Nationwide Building Society')).toEqual({
+      groupKey: 'nationwide',
+      groupName: 'Nationwide',
+      brandName: 'Nationwide',
+      isSharedLicence: false
+    })
+
+    // Shared UK banking licences
+    expect(resolveFscsBankingGroup('HSBC UK')).toEqual({
+      groupKey: 'hsbc-uk-plc',
+      groupName: 'HSBC UK Bank plc',
+      brandName: 'HSBC',
+      isSharedLicence: true
+    })
+    expect(resolveFscsBankingGroup('First Direct').groupKey).toBe('hsbc-uk-plc')
+    expect(resolveFscsBankingGroup('M&S Bank').groupKey).toBe('hsbc-uk-plc')
+    expect(resolveFscsBankingGroup('Marks and Spencer Bank').brandName).toBe('M&S Bank')
+
+    expect(resolveFscsBankingGroup('Halifax').groupKey).toBe('bank-of-scotland-plc')
+    expect(resolveFscsBankingGroup('Bank of Scotland').groupKey).toBe('bank-of-scotland-plc')
+    expect(resolveFscsBankingGroup('BoS').groupKey).toBe('bank-of-scotland-plc')
+    expect(resolveFscsBankingGroup('BM Savings').groupKey).toBe('bank-of-scotland-plc')
+    expect(resolveFscsBankingGroup('Birmingham Midshires').groupKey).toBe('bank-of-scotland-plc')
+
+    expect(resolveFscsBankingGroup('NatWest').groupKey).toBe('natwest-plc')
+    expect(resolveFscsBankingGroup('Ulster Bank').groupKey).toBe('natwest-plc')
+    expect(resolveFscsBankingGroup('Mettle').groupKey).toBe('natwest-plc')
+
+    expect(resolveFscsBankingGroup('Santander').groupKey).toBe('santander-uk-plc')
+    expect(resolveFscsBankingGroup('Cahoot').groupKey).toBe('santander-uk-plc')
+
+    expect(resolveFscsBankingGroup('Virgin Money').groupKey).toBe('virgin-money-clydesdale')
+    expect(resolveFscsBankingGroup('Clydesdale Bank').groupKey).toBe('virgin-money-clydesdale')
+    expect(resolveFscsBankingGroup('Yorkshire Bank').groupKey).toBe('virgin-money-clydesdale')
+
+    expect(resolveFscsBankingGroup('Co-op Bank').groupKey).toBe('coop-bank-plc')
+    expect(resolveFscsBankingGroup('smile').groupKey).toBe('coop-bank-plc')
+
+    expect(resolveFscsBankingGroup('YBS').groupKey).toBe('yorkshire-bs')
+    expect(resolveFscsBankingGroup('Accord Mortgages').groupKey).toBe('yorkshire-bs')
+    expect(resolveFscsBankingGroup('Chelsea Building Society').groupKey).toBe('yorkshire-bs')
+    expect(resolveFscsBankingGroup('N&P').groupKey).toBe('yorkshire-bs')
+
+    // Separate licences stay separate
+    expect(resolveFscsBankingGroup('Lloyds').groupKey).not.toBe(
+      resolveFscsBankingGroup('Halifax').groupKey
+    )
+    expect(resolveFscsBankingGroup('NatWest').groupKey).not.toBe(
+      resolveFscsBankingGroup('RBS').groupKey
+    )
+
+    // Unknown custom institution
+    expect(resolveFscsBankingGroup('  Local Credit Union  ')).toEqual({
+      groupKey: 'local credit union',
+      groupName: 'Local Credit Union',
+      brandName: 'Local Credit Union',
+      isSharedLicence: false
+    })
   })
 })

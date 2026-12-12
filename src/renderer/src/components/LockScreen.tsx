@@ -34,6 +34,10 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         setError(res.error ?? 'Incorrect PIN.')
         setPin('')
       }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to verify PIN. Please try again.'
+      )
     } finally {
       setBusy(false)
     }
@@ -50,6 +54,12 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       } else if (res.error) {
         setError(res.error)
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Unable to verify with ${biometricName}. Please use your PIN instead.`
+      )
     } finally {
       setBusy(false)
     }

@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertCircle, AlertTriangle, X } from 'lucide-react'
 import {
   AppSettings,
   AppStatePayload,
@@ -55,8 +56,80 @@ export const App: React.FC = () => {
   const [ownerFilter, setOwnerFilter] = useState<OwnerFilter>('household')
   const [isLocked, setIsLocked] = useState<boolean>(false)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [appVersion, setAppVersion] = useState<string>('')
+  const [currentMonthKey, setCurrentMonthKey] = useState<string>(() => getCurrentFirstOfMonth())
+  const [checkInDirty, setCheckInDirty] = useState<boolean>(false)
+  const [pendingNavigation, setPendingNavigation] = useState<{
+    tab: NavTab
+    checkInMonth?: string
+    focusedAccountId?: string | null
+    focusedPropertyId?: string | null
+  } | null>(null)
 
-  const currentMonthKey = useMemo(() => getCurrentFirstOfMonth(), [])
+  const actionErrorTimerRef = useRef<number | null>(null)
+
+  const reportActionError = useCallback((err: unknown, fallbackMessage: string) => {
+    const message = err instanceof Error && err.message.trim() ? err.message : fallbackMessage
+    setActionError(message)
+    if (actionErrorTimerRef.current !== null) {
+      window.clearTimeout(actionErrorTimerRef.current)
+    }
+    actionErrorTimerRef.current = window.setTimeout(() => {
+      setActionError(null)
+      actionErrorTimerRef.current = null
+    }, 6000)
+  }, [])
+
+  const dismissActionError = useCallback(() => {
+    setActionError(null)
+    if (actionErrorTimerRef.current !== null) {
+      window.clearTimeout(actionErrorTimerRef.current)
+      actionErrorTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (actionErrorTimerRef.current !== null) {
+        window.clearTimeout(actionErrorTimerRef.current)
+      }
+    }
+  }, [])
+
+  // Keep currentMonthKey live across month boundaries (e.g. app left open overnight)
+  useEffect(() => {
+    const syncMonth = () => {
+      const next = getCurrentFirstOfMonth()
+      setCurrentMonthKey((prev) => (prev === next ? prev : next))
+    }
+    window.addEventListener('focus', syncMonth)
+    const intervalId = window.setInterval(syncMonth, 60_000)
+    return () => {
+      window.removeEventListener('focus', syncMonth)
+      window.clearInterval(intervalId)
+    }
+  }, [])
+
+  // Load app version once on mount
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      try {
+        if (typeof window.api?.getAppVersion === 'function') {
+          const version = await window.api.getAppVersion()
+          if (active && typeof version === 'string') {
+            setAppVersion(version)
+          }
+        }
+      } catch {
+        // Default to empty string if unavailable
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [])
 
   const refreshState = useCallback(async () => {
     try {
@@ -131,25 +204,38 @@ export const App: React.FC = () => {
 
   const lockNow = useCallback(async () => {
     if (!(state?.settings.hasPinLock ?? lockMeta?.hasPinLock)) return
-    if (state) {
-      setLockMeta({
-        isLocked: true,
-        hasPinLock: state.settings.hasPinLock,
-        windowsHelloAvailable: state.windowsHelloAvailable,
-        windowsHelloEnabled: state.settings.windowsHelloEnabled,
-        biometricProvider: state.biometricProvider,
-        theme: state.settings.theme
-      })
+    try {
+      if (state) {
+        setLockMeta({
+          isLocked: true,
+          hasPinLock: state.settings.hasPinLock,
+          windowsHelloAvailable: state.windowsHelloAvailable,
+          windowsHelloEnabled: state.settings.windowsHelloEnabled,
+          biometricProvider: state.biometricProvider,
+          theme: state.settings.theme
+        })
+      }
+      await window.api.lockApp()
+      setCheckInDirty(false)
+      setPendingNavigation(null)
+      setIsLocked(true)
+      setState(null)
+    } catch (err) {
+      reportActionError(err, 'Failed to lock NetTrack.')
     }
-    await window.api.lockApp()
-    setIsLocked(true)
-    setState(null)
-  }, [state, lockMeta?.hasPinLock])
+  }, [state, lockMeta?.hasPinLock, reportActionError])
 
-  const handleUpdateSettings = useCallback(async (partial: Partial<AppSettings>) => {
-    const next = await window.api.updateSettings(partial)
-    setState(next)
-  }, [])
+  const handleUpdateSettings = useCallback(
+    async (partial: Partial<AppSettings>) => {
+      try {
+        const next = await window.api.updateSettings(partial)
+        setState(next)
+      } catch (err) {
+        reportActionError(err, 'Failed to save settings.')
+      }
+    },
+    [reportActionError]
+  )
 
   const handleClearFocusedAccount = useCallback(() => {
     setFocusedAccountId(null)
@@ -252,90 +338,204 @@ export const App: React.FC = () => {
   }, [state, currentMonthKey])
 
   const handleCreateAccount = async (input: CreateAccountInput) => {
-    const next = await window.api.createAccount(input)
-    setState(next)
+    try {
+      const next = await window.api.createAccount(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to create account.')
+    }
   }
 
   const handleUpdateAccount = async (input: UpdateAccountInput) => {
-    const next = await window.api.updateAccount(input)
-    setState(next)
+    try {
+      const next = await window.api.updateAccount(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to update account.')
+    }
   }
 
   const handleDeleteAccount = async (id: string) => {
-    const next = await window.api.deleteAccount(id)
-    setState(next)
+    try {
+      const next = await window.api.deleteAccount(id)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to delete account.')
+    }
   }
 
   const handleReorderAccounts = async (orderedIds: string[]) => {
-    const next = await window.api.reorderAccounts(orderedIds)
-    setState(next)
+    try {
+      const next = await window.api.reorderAccounts(orderedIds)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to reorder accounts.')
+    }
   }
 
   const handleCreateProperty = async (input: CreatePropertyInput) => {
-    const next = await window.api.createProperty(input)
-    setState(next)
+    try {
+      const next = await window.api.createProperty(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to create property.')
+    }
   }
 
   const handleUpdateProperty = async (input: UpdatePropertyInput) => {
-    const next = await window.api.updateProperty(input)
-    setState(next)
+    try {
+      const next = await window.api.updateProperty(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to update property.')
+    }
   }
 
   const handleDeleteProperty = async (id: string) => {
-    const next = await window.api.deleteProperty(id)
-    setState(next)
+    try {
+      const next = await window.api.deleteProperty(id)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to delete property.')
+    }
   }
 
   const handleReorderProperties = async (orderedIds: string[]) => {
-    const next = await window.api.reorderProperties(orderedIds)
-    setState(next)
+    try {
+      const next = await window.api.reorderProperties(orderedIds)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to reorder properties.')
+    }
   }
 
-  const handleSaveSnapshot = async (input: SaveMonthlySnapshotInput) => {
-    const next = await window.api.saveMonthlySnapshot(input)
-    setState(next)
+  const handleSaveSnapshot = async (input: SaveMonthlySnapshotInput): Promise<boolean> => {
+    try {
+      const next = await window.api.saveMonthlySnapshot(input)
+      setState(next)
+      setCheckInDirty(false)
+      return true
+    } catch (err) {
+      reportActionError(err, 'Failed to save monthly snapshot.')
+      return false
+    }
   }
 
   const handleUpsertSingleBalance = async (input: UpsertSingleBalanceInput) => {
-    const next = await window.api.upsertSingleBalance(input)
-    setState(next)
+    try {
+      const next = await window.api.upsertSingleBalance(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to save balance entry.')
+    }
   }
 
   const handleDeleteSnapshot = async (month: string) => {
-    const next = await window.api.deleteMonthlySnapshot(month)
-    setState(next)
+    try {
+      const next = await window.api.deleteMonthlySnapshot(month)
+      setState(next)
+      setCheckInDirty(false)
+    } catch (err) {
+      reportActionError(err, 'Failed to delete monthly snapshot.')
+    }
   }
 
   const handleCreateMilestone = async (input: CreateMilestoneInput) => {
-    const next = await window.api.createMilestone(input)
-    setState(next)
+    try {
+      const next = await window.api.createMilestone(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to create milestone.')
+    }
   }
 
   const handleUpdateMilestone = async (input: UpdateMilestoneInput) => {
-    const next = await window.api.updateMilestone(input)
-    setState(next)
+    try {
+      const next = await window.api.updateMilestone(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to update milestone.')
+    }
   }
 
   const handleDeleteMilestone = async (id: string) => {
-    const next = await window.api.deleteMilestone(id)
-    setState(next)
+    try {
+      const next = await window.api.deleteMilestone(id)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to delete milestone.')
+    }
   }
 
   const handleUpsertTaxYearAllowance = async (input: UpsertTaxYearAllowanceInput) => {
-    const next = await window.api.upsertTaxYearAllowance(input)
-    setState(next)
+    try {
+      const next = await window.api.upsertTaxYearAllowance(input)
+      setState(next)
+    } catch (err) {
+      reportActionError(err, 'Failed to save tax year allowance.')
+    }
   }
 
   const handleLoadDemoData = async () => {
-    const next = await window.api.loadDemoData()
-    setState(next)
-    setActiveTab('dashboard')
+    try {
+      const next = await window.api.loadDemoData()
+      setState(next)
+      setCheckInDirty(false)
+      setActiveTab('dashboard')
+    } catch (err) {
+      reportActionError(err, 'Failed to load demo dataset.')
+    }
   }
 
   const handleClearAllData = async () => {
-    const next = await window.api.clearAllData()
-    setState(next)
+    try {
+      const next = await window.api.clearAllData()
+      setState(next)
+      setCheckInDirty(false)
+    } catch (err) {
+      reportActionError(err, 'Failed to clear data.')
+    }
   }
+
+  const executeNavigation = useCallback(
+    (nav: {
+      tab: NavTab
+      checkInMonth?: string
+      focusedAccountId?: string | null
+      focusedPropertyId?: string | null
+    }) => {
+      if (nav.checkInMonth !== undefined) {
+        setCheckInMonth(nav.checkInMonth)
+      }
+      if (nav.focusedAccountId !== undefined) {
+        setFocusedAccountId(nav.focusedAccountId)
+      }
+      if (nav.focusedPropertyId !== undefined) {
+        setFocusedPropertyId(nav.focusedPropertyId)
+      }
+      if (nav.tab !== 'checkin') {
+        setCheckInDirty(false)
+      }
+      setActiveTab(nav.tab)
+    },
+    []
+  )
+
+  const requestNavigation = useCallback(
+    (nav: {
+      tab: NavTab
+      checkInMonth?: string
+      focusedAccountId?: string | null
+      focusedPropertyId?: string | null
+    }) => {
+      if (activeTab === 'checkin' && checkInDirty && nav.tab !== 'checkin') {
+        setPendingNavigation(nav)
+        return
+      }
+      executeNavigation(nav)
+    },
+    [activeTab, checkInDirty, executeNavigation]
+  )
 
   if (error) {
     return (
@@ -414,9 +614,11 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         onSelectTab={(tab) => {
           if (tab === 'checkin') {
-            setCheckInMonth(currentMonthKey)
+            if (activeTab === 'checkin') return
+            requestNavigation({ tab: 'checkin', checkInMonth: currentMonthKey })
+            return
           }
-          setActiveTab(tab)
+          requestNavigation({ tab })
         }}
         currentMonthKey={currentMonthKey}
         isCurrentMonthLogged={isCurrentMonthLogged}
@@ -427,11 +629,29 @@ export const App: React.FC = () => {
         fscsApproachingCount={fscsStatus.approachingCount}
         milestoneCount={state.milestones.length}
         settings={state.settings}
+        appVersion={appVersion}
         onUpdateSettings={handleUpdateSettings}
         onLockApp={lockNow}
       />
 
-      <main className="flex-1 overflow-y-auto">
+      <main className="flex-1 overflow-y-auto relative">
+        {actionError && (
+          <div
+            role="alert"
+            className="fixed top-4 right-4 z-50 max-w-md rounded-xl border border-rose-500/35 bg-white dark:bg-slate-900 shadow-xl px-4 py-3 flex items-start gap-2.5 text-sm text-rose-700 dark:text-rose-300"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />
+            <span className="flex-1 leading-snug">{actionError}</span>
+            <button
+              type="button"
+              onClick={dismissActionError}
+              aria-label="Dismiss error"
+              className="p-0.5 rounded-md text-rose-500/80 hover:text-rose-600 dark:hover:text-rose-200 hover:bg-rose-500/10 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {activeTab === 'dashboard' && (
           <DashboardPage
             accounts={state.accounts}
@@ -481,8 +701,9 @@ export const App: React.FC = () => {
               settings={state.settings}
               onSaveSnapshot={handleSaveSnapshot}
               onDeleteSnapshot={handleDeleteSnapshot}
-              onGoToAccounts={() => setActiveTab('accounts')}
-              onGoToProperties={() => setActiveTab('properties')}
+              onDirtyChange={setCheckInDirty}
+              onGoToAccounts={() => requestNavigation({ tab: 'accounts' })}
+              onGoToProperties={() => requestNavigation({ tab: 'properties' })}
             />
           )}
 
@@ -586,6 +807,7 @@ export const App: React.FC = () => {
               windowsHelloAvailable={state.windowsHelloAvailable}
               biometricProvider={state.biometricProvider}
               settings={state.settings}
+              appVersion={appVersion}
               accountCount={state.accounts.length}
               snapshotCount={state.snapshots.length}
               onUpdateSettings={handleUpdateSettings}
@@ -598,6 +820,53 @@ export const App: React.FC = () => {
           )}
         </Suspense>
       </main>
+
+      {/* Unsaved Check-In Navigation Guard Modal */}
+      {pendingNavigation && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingNavigation(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Discard unsaved balance changes?
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                  You have unsaved entries in your monthly check-in.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingNavigation(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nav = pendingNavigation
+                  setPendingNavigation(null)
+                  executeNavigation(nav)
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition"
+              >
+                Discard Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

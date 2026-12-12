@@ -31,7 +31,7 @@ A local-first, cross-platform desktop application for Windows and macOS designed
 
 ### UK Tax & Financial Health
 - **UK Tax-Year Allowances (`6 Apr – 5 Apr`)**: Track per-owner contributions against the **£20,000 ISA** limit, **£4,000 Lifetime ISA** limit (with automatic **25% government bonus** tracking, counted toward the overall £20,000 ISA cap), and **£60,000 Pension** annual allowance (customizable for carry-forward or tapering).
-- **FSCS Protection Alerts**: Aggregates deposits across UK brands sharing the same banking licence to highlight exposure above **£85,000** (single) or **£170,000** (joint).
+- **FSCS Protection Alerts**: Aggregates deposits across UK brands sharing the same banking licence to highlight exposure above **£120,000** (single) or **£240,000** (joint).
 - **Premium Bonds Cap Awareness**: Tracks NS&I Premium Bonds holdings against the **£50,000** individual limit.
 - **Emergency Fund Runway**: Calculates how many months of essential expenses your liquid cash reserves cover.
 
@@ -194,4 +194,4 @@ net-track/
 
 ## License
 
-This project is licensed under the **MIT License** — see [`package.json`](package.json).
+This project is licensed under the **MIT License** — see [`LICENSE`](LICENSE) and [`package.json`](package.json).

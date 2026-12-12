@@ -45,22 +45,71 @@ export function serializeStateToJson(state: AppStatePayload): string {
   return JSON.stringify(backup, null, 2)
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 export function parseJsonBackup(rawJson: string): JsonBackupFile {
-  const parsed = JSON.parse(rawJson) as Partial<JsonBackupFile>
+  const parsed: unknown = JSON.parse(rawJson)
+  if (!isPlainObject(parsed)) {
+    throw new Error('Invalid NetTrack backup file: expected a JSON object.')
+  }
+  if (parsed.app !== 'net-track') {
+    throw new Error(
+      'Invalid NetTrack backup file: unrecognized format (missing app: "net-track").'
+    )
+  }
   if (!Array.isArray(parsed.accounts) || !Array.isArray(parsed.balances)) {
     throw new Error('Invalid NetTrack backup file: missing accounts or balances arrays.')
   }
+
+  for (let i = 0; i < parsed.accounts.length; i++) {
+    const acc = parsed.accounts[i]
+    if (
+      !isPlainObject(acc) ||
+      typeof acc.id !== 'string' ||
+      acc.id.trim().length === 0 ||
+      typeof acc.name !== 'string' ||
+      acc.name.trim().length === 0
+    ) {
+      throw new Error(
+        `Invalid NetTrack backup file: malformed account entry at index ${i} (expected non-empty string id and name).`
+      )
+    }
+  }
+
+  for (let i = 0; i < parsed.balances.length; i++) {
+    const bal = parsed.balances[i]
+    if (
+      !isPlainObject(bal) ||
+      typeof bal.month !== 'string' ||
+      bal.month.trim().length === 0 ||
+      typeof bal.accountId !== 'string' ||
+      bal.accountId.trim().length === 0 ||
+      typeof bal.amountPence !== 'number' ||
+      !Number.isFinite(bal.amountPence)
+    ) {
+      throw new Error(
+        `Invalid NetTrack backup file: malformed balance entry at index ${i} (expected string month, string accountId, and finite number amountPence).`
+      )
+    }
+  }
+
   return {
     app: 'net-track',
     version: parsed.version === 3 ? 3 : parsed.version === 2 ? 2 : 1,
-    exportedAt: parsed.exportedAt ?? new Date().toISOString(),
-    accounts: parsed.accounts,
-    properties: Array.isArray(parsed.properties) ? parsed.properties : undefined,
-    snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
-    balances: parsed.balances,
-    milestones: Array.isArray(parsed.milestones) ? parsed.milestones : [],
-    taxYearAllowances: Array.isArray(parsed.taxYearAllowances) ? parsed.taxYearAllowances : [],
-    settings: parsed.settings
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : new Date().toISOString(),
+    accounts: parsed.accounts as Account[],
+    properties: Array.isArray(parsed.properties) ? (parsed.properties as Property[]) : undefined,
+    snapshots: Array.isArray(parsed.snapshots) ? (parsed.snapshots as MonthlySnapshot[]) : [],
+    balances: parsed.balances as AccountBalance[],
+    milestones: Array.isArray(parsed.milestones) ? (parsed.milestones as Milestone[]) : [],
+    taxYearAllowances: Array.isArray(parsed.taxYearAllowances)
+      ? (parsed.taxYearAllowances as TaxYearAllowance[])
+      : [],
+    settings: isPlainObject(parsed.settings)
+      ? (parsed.settings as Partial<AppStatePayload['settings']>)
+      : undefined
   }
 }
 

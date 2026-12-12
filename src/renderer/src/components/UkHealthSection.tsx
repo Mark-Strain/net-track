@@ -708,7 +708,7 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
         )}
       </div>
 
-      {/* 3. FSCS £85k Deposit Protection Alert */}
+      {/* 3. FSCS £120k Deposit Protection Alert */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -731,10 +731,10 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                FSCS £85k Protection
+                FSCS £120k Protection
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Cash deposits grouped by institution
+                Cash deposits grouped by UK banking licence
               </p>
             </div>
           </div>
@@ -764,7 +764,7 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
             </p>
             <p className="text-[11px] text-slate-400">
               Add a bank/building society name to your cash accounts to automatically monitor the
-              £85,000 (£170,000 joint) FSCS limit.
+              £120,000 (£240,000 joint) FSCS limit.
             </p>
           </div>
         ) : (
@@ -799,7 +799,7 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
                       {inst.institution}
                       {inst.isJointLimit && (
                         <span className="ml-1 text-[10px] font-medium text-slate-400">
-                          (Joint £170k)
+                          (Joint £240k)
                         </span>
                       )}
                     </span>
@@ -825,6 +825,16 @@ export const UkHealthSection: React.FC<UkHealthSectionProps> = ({
                       })}
                     </span>
                   </div>
+                  {inst.isSharedLicenceGroup && (
+                    <div className="mb-1">
+                      <span
+                        title={`Shared licence: ${inst.brands.join(' + ')}`}
+                        className="inline-block max-w-full truncate px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-500 dark:text-slate-400"
+                      >
+                        Shared licence: {inst.brands.join(' + ')}
+                      </span>
+                    </div>
+                  )}
                   <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${

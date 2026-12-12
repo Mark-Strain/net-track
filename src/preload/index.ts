@@ -15,6 +15,7 @@ import {
 
 const api: NetTrackApi = {
   platform: process.platform,
+  getAppVersion: () => ipcRenderer.invoke('nettrack:getAppVersion'),
   getLockStatus: () => ipcRenderer.invoke('nettrack:getLockStatus'),
   lockApp: () => ipcRenderer.invoke('nettrack:lockApp'),
   getState: () => ipcRenderer.invoke('nettrack:getState'),

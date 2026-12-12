@@ -537,6 +537,34 @@ export class NetTrackRepository {
     }
   }
 
+  cancelPendingAutoBackup(): void {
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer)
+      this.backupTimer = null
+    }
+    this.pendingBackupState = null
+  }
+
+  createPreRestoreSafetyBackup(): ExportResult & { timestamp?: string } {
+    const targetDir = this.getEffectiveBackupDir()
+    if (!targetDir) {
+      return { success: false, error: 'No backup directory configured.' }
+    }
+    const currentState = this.getState()
+    if (currentState.accounts.length === 0 && currentState.balances.length === 0) {
+      return { success: false, error: 'No existing data to back up.' }
+    }
+    const res = performRollingAutoBackup(
+      currentState,
+      targetDir,
+      currentState.settings.autoBackupKeepCount
+    )
+    if (res.success && res.timestamp) {
+      this.recordAutoBackupTimestamp(res.timestamp)
+    }
+    return res
+  }
+
   scheduleAutoBackup(state: AppStatePayload): void {
     if (this.dbPath === ':memory:') return
     if (!state.settings.autoBackupEnabled) return
@@ -624,11 +652,7 @@ export class NetTrackRepository {
       return { success: false, error: 'No backup directory configured.' }
     }
 
-    if (this.backupTimer) {
-      clearTimeout(this.backupTimer)
-      this.backupTimer = null
-    }
-    this.pendingBackupState = null
+    this.cancelPendingAutoBackup()
 
     const res = await performRollingAutoBackupAsync(
       state,
@@ -1346,6 +1370,7 @@ export class NetTrackRepository {
   }
 
   clearAllData(): AppStatePayload {
+    this.cancelPendingAutoBackup()
     withTransaction(this.db, () => {
       this.db.exec(`DELETE FROM properties;`)
       this.db.exec(`DELETE FROM account_balances;`)
@@ -1366,6 +1391,7 @@ export class NetTrackRepository {
     taxYearAllowances?: TaxYearAllowance[]
     settings?: Partial<AppSettings>
   }): AppStatePayload {
+    this.cancelPendingAutoBackup()
     withTransaction(this.db, () => {
       this.db.exec(`DELETE FROM properties;`)
       this.db.exec(`DELETE FROM account_balances;`)

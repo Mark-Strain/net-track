@@ -204,7 +204,7 @@ export const UkHealthPage: React.FC<UkHealthPageProps> = ({
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400 mt-2 leading-relaxed">
             Add your UK accounts to track ISA, LISA &amp; Pension annual allowances, monitor your
-            Emergency Fund runway, and check FSCS £85k deposit protection limits.
+            Emergency Fund runway, and check FSCS £120k deposit protection limits.
           </p>
           <div className="mt-7 flex flex-col sm:flex-row items-center justify-center gap-3">
             <button

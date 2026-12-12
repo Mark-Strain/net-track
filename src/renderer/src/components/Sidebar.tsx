@@ -40,6 +40,7 @@ interface SidebarProps {
   fscsApproachingCount: number
   milestoneCount: number
   settings: AppSettings
+  appVersion?: string
   onUpdateSettings: (partial: Partial<AppSettings>) => void
   onLockApp: () => void
 }
@@ -56,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   fscsApproachingCount,
   milestoneCount,
   settings,
+  appVersion,
   onUpdateSettings,
   onLockApp
 }) => {
@@ -142,10 +144,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-white shadow-sm shadow-emerald-500/20">
             <PoundSterling className="w-5 h-5 stroke-[2.5]" />
           </div>
-          <div>
-            <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white leading-none">
-              NetTrack
-            </h1>
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-1.5">
+              <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-white leading-none">
+                NetTrack
+              </h1>
+              {appVersion && (
+                <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 tabular-nums">
+                  v{appVersion}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Monthly £ Net Worth
             </p>

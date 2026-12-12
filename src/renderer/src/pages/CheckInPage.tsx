@@ -51,8 +51,9 @@ interface CheckInPageProps {
   initialMonthKey: string
   currentMonthKey: string
   settings: AppSettings
-  onSaveSnapshot: (input: SaveMonthlySnapshotInput) => Promise<void>
+  onSaveSnapshot: (input: SaveMonthlySnapshotInput) => Promise<boolean | void>
   onDeleteSnapshot: (month: string) => Promise<void>
+  onDirtyChange?: (dirty: boolean) => void
   onGoToAccounts: () => void
   onGoToProperties: () => void
 }
@@ -68,6 +69,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   settings,
   onSaveSnapshot,
   onDeleteSnapshot,
+  onDirtyChange,
   onGoToAccounts,
   onGoToProperties
 }) => {
@@ -77,6 +79,18 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   const [rowNotes, setRowNotes] = useState<Record<string, string>>({})
   const [openNoteRows, setOpenNoteRows] = useState<Record<string, boolean>>({})
   const [monthlyNotes, setMonthlyNotes] = useState<string>('')
+  const [baseline, setBaseline] = useState<{
+    monthKey: string
+    inputs: Record<string, string>
+    rowNotes: Record<string, string>
+    monthlyNotes: string
+  }>({
+    monthKey: initialMonthKey,
+    inputs: {},
+    rowNotes: {},
+    monthlyNotes: ''
+  })
+  const [pendingMonthKey, setPendingMonthKey] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [savedBanner, setSavedBanner] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -84,6 +98,15 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   const [showAnomalyReview, setShowAnomalyReview] = useState(false)
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([])
+  const savedBannerTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (savedBannerTimerRef.current !== null) {
+        window.clearTimeout(savedBannerTimerRef.current)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     setMonthKey(initialMonthKey)
@@ -157,14 +180,59 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
         }
       }
     }
+    const nextMonthlyNotes = currentSnapshot?.notes ?? ''
     setInputs(nextInputs)
     setRowNotes(nextRowNotes)
     setOpenNoteRows(nextOpenNotes)
-    setMonthlyNotes(currentSnapshot?.notes ?? '')
+    setMonthlyNotes(nextMonthlyNotes)
+    setBaseline({
+      monthKey,
+      inputs: nextInputs,
+      rowNotes: nextRowNotes,
+      monthlyNotes: nextMonthlyNotes
+    })
+    setPendingMonthKey(null)
     setConfirmDelete(false)
     setDismissedAnomalies({})
     setShowAnomalyReview(false)
   }, [monthKey, persistedMonthSignature])
+
+  const isDirty = useMemo(() => {
+    if (baseline.monthKey !== monthKey) return false
+    if (monthlyNotes !== baseline.monthlyNotes) return true
+    const allInputKeys = new Set([...Object.keys(baseline.inputs), ...Object.keys(inputs)])
+    for (const key of allInputKeys) {
+      if ((inputs[key] ?? '') !== (baseline.inputs[key] ?? '')) {
+        return true
+      }
+    }
+    const allNoteKeys = new Set([...Object.keys(baseline.rowNotes), ...Object.keys(rowNotes)])
+    for (const key of allNoteKeys) {
+      if ((rowNotes[key] ?? '') !== (baseline.rowNotes[key] ?? '')) {
+        return true
+      }
+    }
+    return false
+  }, [baseline, monthKey, inputs, rowNotes, monthlyNotes])
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty)
+  }, [isDirty, onDirtyChange])
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false)
+    }
+  }, [onDirtyChange])
+
+  const requestMonthChange = (targetMonth: string) => {
+    if (targetMonth === monthKey) return
+    if (isDirty) {
+      setPendingMonthKey(targetMonth)
+      return
+    }
+    setMonthKey(targetMonth)
+  }
 
   const propertyLinkedAccountIds = useMemo(() => {
     const set = new Set<string>()
@@ -277,6 +345,11 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
     [allAnomalies, dismissedAnomalies, inputs]
   )
 
+  const hasInvalidInputs = useMemo(
+    () => activeAnomalies.some((a) => a.kind === 'invalid_input'),
+    [activeAnomalies]
+  )
+
   const anomalyByAccountId = useMemo(() => {
     const map = new Map<string, CheckInAnomaly>()
     for (const a of activeAnomalies) {
@@ -346,10 +419,16 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
   }
 
   const executeSave = async () => {
+    if (hasInvalidInputs) {
+      setShowAnomalyReview(true)
+      return
+    }
     setSaving(true)
     try {
       const entries: SaveMonthlySnapshotInput['entries'] = []
       const clearedAccountIds: string[] = []
+      const nextInputs: Record<string, string> = {}
+      const nextRowNotes: Record<string, string> = {}
       for (const acc of orderedEntryAccounts) {
         const raw = inputs[acc.id] ?? ''
         if (raw.trim() === '') {
@@ -358,28 +437,54 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
         }
         const parsed = parseGBPToPence(raw)
         if (parsed !== null) {
+          const note = rowNotes[acc.id] ?? ''
           entries.push({
             accountId: acc.id,
             amountPence: parsed,
-            note: rowNotes[acc.id] ?? ''
+            note
           })
+          nextInputs[acc.id] = penceToInputString(parsed)
+          nextRowNotes[acc.id] = note
         }
       }
-      await onSaveSnapshot({
+      const saved = await onSaveSnapshot({
         month: monthKey,
         notes: monthlyNotes,
         entries,
         clearedAccountIds
       })
+      if (saved === false) {
+        return
+      }
+      setInputs(nextInputs)
+      setRowNotes(nextRowNotes)
+      setBaseline({
+        monthKey,
+        inputs: nextInputs,
+        rowNotes: nextRowNotes,
+        monthlyNotes
+      })
       setShowAnomalyReview(false)
       setSavedBanner(`Saved ${formatMonthLabel(monthKey, 'firstOfMonth')} snapshot!`)
-      setTimeout(() => setSavedBanner(null), 3500)
+      if (savedBannerTimerRef.current !== null) {
+        window.clearTimeout(savedBannerTimerRef.current)
+      }
+      savedBannerTimerRef.current = window.setTimeout(() => {
+        setSavedBanner(null)
+        savedBannerTimerRef.current = null
+      }, 3500)
+    } catch {
+      // Save error is reported by the parent error banner; do not show savedBanner
     } finally {
       setSaving(false)
     }
   }
 
   const handleSave = async () => {
+    if (hasInvalidInputs) {
+      setShowAnomalyReview(true)
+      return
+    }
     if (activeAnomalies.length > 0 && !showAnomalyReview) {
       setShowAnomalyReview(true)
       return
@@ -890,7 +995,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setMonthKey(shiftMonth(monthKey, -1))}
+              onClick={() => requestMonthChange(shiftMonth(monthKey, -1))}
               className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
               title="Previous month"
             >
@@ -906,7 +1011,12 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
                 if (raw) {
                   const normalized = tryNormalizeMonthKey(raw)
                   if (normalized) {
-                    setMonthKey(normalized)
+                    if (normalized !== monthKey && isDirty) {
+                      setPendingMonthKey(normalized)
+                      setMonthInputValue(monthKey.slice(0, 7))
+                    } else {
+                      setMonthKey(normalized)
+                    }
                   }
                 }
               }}
@@ -914,12 +1024,12 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
                 const normalized = tryNormalizeMonthKey(monthInputValue)
                 setMonthInputValue(normalized ? normalized.slice(0, 7) : monthKey.slice(0, 7))
               }}
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 dark:[color-scheme:dark] px-3 py-1.5 text-sm font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
 
             <button
               type="button"
-              onClick={() => setMonthKey(shiftMonth(monthKey, 1))}
+              onClick={() => requestMonthChange(shiftMonth(monthKey, 1))}
               className="p-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
               title="Next month"
             >
@@ -929,7 +1039,7 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
             {monthKey !== currentMonthKey && (
               <button
                 type="button"
-                onClick={() => setMonthKey(currentMonthKey)}
+                onClick={() => requestMonthChange(currentMonthKey)}
                 className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
               >
                 This Month ({formatMonthLabel(currentMonthKey, 'short')})
@@ -1046,12 +1156,17 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
         <div className="border-t border-amber-500/30 bg-amber-50/95 dark:bg-amber-950/40 backdrop-blur px-5 xl:px-6 py-3.5">
           <div className="max-w-6xl mx-auto space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
+              <div className="flex flex-wrap items-center gap-2 text-amber-800 dark:text-amber-200">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span className="text-sm font-bold">
                   Review {activeAnomalies.length}{' '}
                   {activeAnomalies.length === 1 ? 'flagged entry' : 'flagged entries'} before saving
                 </span>
+                {hasInvalidInputs && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    Fix invalid £ inputs before saving
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -1064,11 +1179,10 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  disabled={
-                    saving || activeAnomalies.some((a) => a.kind === 'invalid_input')
-                  }
+                  disabled={saving || hasInvalidInputs}
                   onClick={executeSave}
-                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold transition"
+                  title={hasInvalidInputs ? 'Fix invalid £ inputs before saving' : undefined}
+                  className="px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition"
                 >
                   {saving ? 'Saving...' : 'Save Anyway'}
                 </button>
@@ -1186,6 +1300,61 @@ export const CheckInPage: React.FC<CheckInPageProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Unsaved Month Switch Confirmation Modal */}
+      {pendingMonthKey && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingMonthKey(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Discard unsaved balance changes?
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+                  You have unsaved entries for{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {formatMonthLabel(monthKey, 'firstOfMonth')}
+                  </strong>
+                  . Switching to{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {formatMonthLabel(pendingMonthKey, 'firstOfMonth')}
+                  </strong>{' '}
+                  will discard them.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPendingMonthKey(null)}
+                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextMonth = pendingMonthKey
+                  setPendingMonthKey(null)
+                  setMonthKey(nextMonth)
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition"
+              >
+                Discard &amp; Switch Month
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

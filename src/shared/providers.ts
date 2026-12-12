@@ -722,3 +722,160 @@ export function searchProviders(query: string): FinancialProvider[] {
     return false
   })
 }
+
+export interface FscsBankingGroup {
+  groupKey: string
+  groupName: string
+  brandName: string
+  isSharedLicence: boolean
+}
+
+interface SharedFscsLicenceDefinition {
+  groupKey: string
+  groupName: string
+  providerIds: string[]
+  rawAliases: Array<{ alias: string; brandName: string }>
+}
+
+/**
+ * Known UK PRA/FSCS shared banking licence groups where multiple consumer brands
+ * share a single £120,000 (£240,000 joint) deposit protection limit.
+ *
+ * Separate UK licences intentionally NOT merged:
+ * - Lloyds Bank plc (`lloyds`) vs Bank of Scotland plc (`halifax` / Bank of Scotland)
+ * - NatWest Bank plc (`natwest`) vs Royal Bank of Scotland plc (`rbs`)
+ */
+const UK_SHARED_FSCS_LICENCES: SharedFscsLicenceDefinition[] = [
+  {
+    groupKey: 'hsbc-uk-plc',
+    groupName: 'HSBC UK Bank plc',
+    providerIds: ['hsbc', 'first-direct'],
+    rawAliases: [
+      { alias: 'm&s bank', brandName: 'M&S Bank' },
+      { alias: 'marks & spencer bank', brandName: 'M&S Bank' },
+      { alias: 'marks and spencer bank', brandName: 'M&S Bank' }
+    ]
+  },
+  {
+    groupKey: 'bank-of-scotland-plc',
+    groupName: 'Bank of Scotland plc',
+    providerIds: ['halifax'],
+    rawAliases: [
+      { alias: 'bank of scotland', brandName: 'Bank of Scotland' },
+      { alias: 'bos', brandName: 'Bank of Scotland' },
+      { alias: 'bm savings', brandName: 'BM Savings' },
+      { alias: 'birmingham midshires', brandName: 'BM Savings' }
+    ]
+  },
+  {
+    groupKey: 'natwest-plc',
+    groupName: 'NatWest Bank plc',
+    providerIds: ['natwest'],
+    rawAliases: [
+      { alias: 'ulster bank', brandName: 'Ulster Bank' },
+      { alias: 'mettle', brandName: 'Mettle' }
+    ]
+  },
+  {
+    groupKey: 'santander-uk-plc',
+    groupName: 'Santander UK plc',
+    providerIds: ['santander'],
+    rawAliases: [{ alias: 'cahoot', brandName: 'Cahoot' }]
+  },
+  {
+    groupKey: 'virgin-money-clydesdale',
+    groupName: 'Virgin Money / Clydesdale Bank',
+    providerIds: ['virgin-money'],
+    rawAliases: [
+      { alias: 'clydesdale bank', brandName: 'Clydesdale Bank' },
+      { alias: 'yorkshire bank', brandName: 'Yorkshire Bank' }
+    ]
+  },
+  {
+    groupKey: 'coop-bank-plc',
+    groupName: 'The Co-operative Bank',
+    providerIds: ['coop-bank'],
+    rawAliases: [
+      { alias: 'smile', brandName: 'Smile' },
+      { alias: 'smile bank', brandName: 'Smile' }
+    ]
+  },
+  {
+    groupKey: 'yorkshire-bs',
+    groupName: 'Yorkshire Building Society',
+    providerIds: ['yorkshire', 'accord-mortgages'],
+    rawAliases: [
+      { alias: 'chelsea building society', brandName: 'Chelsea Building Society' },
+      { alias: 'norwich & peterborough', brandName: 'Norwich & Peterborough' },
+      { alias: 'n&p', brandName: 'Norwich & Peterborough' }
+    ]
+  }
+]
+
+const FSCS_GROUP_BY_PROVIDER_ID = new Map<string, { groupKey: string; groupName: string }>()
+const FSCS_GROUP_BY_RAW_ALIAS = new Map<
+  string,
+  { groupKey: string; groupName: string; brandName: string }
+>()
+
+for (const def of UK_SHARED_FSCS_LICENCES) {
+  for (const id of def.providerIds) {
+    FSCS_GROUP_BY_PROVIDER_ID.set(id.toLowerCase(), {
+      groupKey: def.groupKey,
+      groupName: def.groupName
+    })
+  }
+  for (const entry of def.rawAliases) {
+    FSCS_GROUP_BY_RAW_ALIAS.set(entry.alias.toLowerCase(), {
+      groupKey: def.groupKey,
+      groupName: def.groupName,
+      brandName: entry.brandName
+    })
+  }
+}
+
+/**
+ * Resolves a stored institution name to its canonical UK FSCS banking licence group.
+ * Normalizes known provider aliases via `findProvider` first, then maps brands that
+ * share a UK PRA/FSCS banking licence to a shared group key and licence name.
+ */
+export function resolveFscsBankingGroup(institutionName: string): FscsBankingGroup {
+  const trimmed = institutionName.trim()
+  const lower = trimmed.toLowerCase()
+
+  const provider = findProvider(trimmed)
+  if (provider) {
+    const shared = FSCS_GROUP_BY_PROVIDER_ID.get(provider.id.toLowerCase())
+    if (shared) {
+      return {
+        groupKey: shared.groupKey,
+        groupName: shared.groupName,
+        brandName: provider.name,
+        isSharedLicence: true
+      }
+    }
+    return {
+      groupKey: provider.id,
+      groupName: provider.name,
+      brandName: provider.name,
+      isSharedLicence: false
+    }
+  }
+
+  const rawShared = FSCS_GROUP_BY_RAW_ALIAS.get(lower)
+  if (rawShared) {
+    return {
+      groupKey: rawShared.groupKey,
+      groupName: rawShared.groupName,
+      brandName: rawShared.brandName,
+      isSharedLicence: true
+    }
+  }
+
+  return {
+    groupKey: lower,
+    groupName: trimmed,
+    brandName: trimmed,
+    isSharedLicence: false
+  }
+}

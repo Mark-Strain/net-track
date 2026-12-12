@@ -284,7 +284,7 @@ describe('Net Worth, UK Lenses, LTV, Milestones & Forecasting Engine', () => {
     expect(multiHouseholdSinglePb.premiumBondsCapPence).toBe(50000_00)
   })
 
-  it('groups UK cash deposits by institution for FSCS £85k / £170k joint protection and ignores Premium Bonds', () => {
+  it('groups UK cash deposits by institution for FSCS £120k / £240k joint protection and excludes NS&I', () => {
     const monzoCurrent: Account = {
       ...makeAccount('m1', 'Monzo Current', 'asset', 'Current Account', 0, 'me'),
       institution: 'Monzo'
@@ -297,40 +297,139 @@ describe('Net Worth, UK Lenses, LTV, Milestones & Forecasting Engine', () => {
       ...makeAccount('n1', 'Joint House Deposit', 'asset', 'Savings', 2, 'joint', 50),
       institution: 'Nationwide'
     }
-    const nsandi: Account = {
+    const nsandiPb: Account = {
       ...makeAccount('pb', 'NS&I Premium Bonds', 'asset', 'Premium Bonds', 3, 'me'),
+      institution: 'NS&I'
+    }
+    const nsandiSaver: Account = {
+      ...makeAccount('ns', 'NS&I Direct Saver', 'asset', 'Savings', 4, 'me'),
       institution: 'NS&I'
     }
 
     const snapshots: MonthlySnapshot[] = [{ month: '2026-12-01', notes: '', updatedAt: '' }]
     const balances: AccountBalance[] = [
-      { month: '2026-12-01', accountId: 'm1', amountPence: 45000_00, note: '', updatedAt: '' },
-      { month: '2026-12-01', accountId: 'm2', amountPence: 50000_00, note: '', updatedAt: '' },
-      { month: '2026-12-01', accountId: 'n1', amountPence: 150000_00, note: '', updatedAt: '' },
-      { month: '2026-12-01', accountId: 'pb', amountPence: 50000_00, note: '', updatedAt: '' }
+      { month: '2026-12-01', accountId: 'm1', amountPence: 60000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'm2', amountPence: 70000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'n1', amountPence: 210000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'pb', amountPence: 50000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'ns', amountPence: 150000_00, note: '', updatedAt: '' }
     ]
 
     const summary = buildMonthlySummaries(
-      [monzoCurrent, monzoSavings, jointNationwide, nsandi],
+      [monzoCurrent, monzoSavings, jointNationwide, nsandiPb, nsandiSaver],
       snapshots,
       balances
     )[0]
 
     const fscs = computeFscsExposure(summary, 'household')
-    expect(fscs.institutions).toHaveLength(2) // NS&I Premium Bonds excluded
-    expect(fscs.exceededCount).toBe(1) // Monzo £95k > £85k
-    expect(fscs.approachingCount).toBe(1) // Nationwide £150k / £170k (88.2%)
+    expect(fscs.institutions).toHaveLength(2) // NS&I Premium Bonds & Direct Saver excluded
+    expect(fscs.exceededCount).toBe(1) // Monzo £130k > £120k
+    expect(fscs.approachingCount).toBe(1) // Nationwide £210k / £240k (87.5%)
     expect(fscs.totalAtRiskPence).toBe(10000_00)
 
-    const monzoGroup = fscs.institutions.find((i) => i.institution.toLowerCase() === 'monzo')!
+    const monzoGroup = fscs.institutions.find((i) => i.institution === 'Monzo')!
     expect(monzoGroup.status).toBe('exceeded')
+    expect(monzoGroup.limitPence).toBe(120000_00)
     expect(monzoGroup.overLimitPence).toBe(10000_00)
     expect(monzoGroup.accountNames).toHaveLength(2)
+    expect(monzoGroup.brands).toEqual(['Monzo'])
+    expect(monzoGroup.isSharedLicenceGroup).toBe(false)
 
     const nwGroup = fscs.institutions.find((i) => i.institution === 'Nationwide')!
     expect(nwGroup.isJointLimit).toBe(true)
-    expect(nwGroup.limitPence).toBe(170000_00)
+    expect(nwGroup.limitPence).toBe(240000_00)
     expect(nwGroup.status).toBe('approaching')
+    expect(nwGroup.brands).toEqual(['Nationwide'])
+    expect(nwGroup.isSharedLicenceGroup).toBe(false)
+  })
+
+  it('merges shared UK banking licences, normalizes provider aliases, and keeps separate licences distinct', () => {
+    const hsbcAcc: Account = {
+      ...makeAccount('hsbc-1', 'HSBC Current', 'asset', 'Current Account', 0, 'me'),
+      institution: 'HSBC'
+    }
+    const fdAcc: Account = {
+      ...makeAccount('fd-1', 'First Direct Saver', 'asset', 'Savings', 1, 'me'),
+      institution: 'First Direct'
+    }
+    const lloydsAlias1: Account = {
+      ...makeAccount('ll-1', 'Lloyds Classic', 'asset', 'Current Account', 2, 'me'),
+      institution: 'Lloyds'
+    }
+    const lloydsAlias2: Account = {
+      ...makeAccount('ll-2', 'Lloyds Cash ISA', 'asset', 'Cash ISA', 3, 'me'),
+      institution: 'Lloyds Bank'
+    }
+    const halifaxAcc: Account = {
+      ...makeAccount('hx-1', 'Halifax Saver', 'asset', 'Savings', 4, 'me'),
+      institution: 'Halifax'
+    }
+    const natwestAcc: Account = {
+      ...makeAccount('nw-1', 'NatWest Current', 'asset', 'Current Account', 5, 'me'),
+      institution: 'NatWest'
+    }
+    const rbsAcc: Account = {
+      ...makeAccount('rbs-1', 'RBS Savings', 'asset', 'Savings', 6, 'me'),
+      institution: 'RBS'
+    }
+
+    const snaps: MonthlySnapshot[] = [{ month: '2026-12-01', notes: '', updatedAt: '' }]
+    const bals: AccountBalance[] = [
+      // HSBC £70k + First Direct £60k = £130k under shared HSBC UK Bank plc licence -> £10k over £120k
+      { month: '2026-12-01', accountId: 'hsbc-1', amountPence: 70000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'fd-1', amountPence: 60000_00, note: '', updatedAt: '' },
+      // Lloyds £40k + Lloyds Bank £40k = £80k combined via alias normalization; Halifax £80k separate licence
+      { month: '2026-12-01', accountId: 'll-1', amountPence: 40000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'll-2', amountPence: 40000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'hx-1', amountPence: 80000_00, note: '', updatedAt: '' },
+      // NatWest £80k + RBS £80k separate UK banking licences -> both safe
+      { month: '2026-12-01', accountId: 'nw-1', amountPence: 80000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'rbs-1', amountPence: 80000_00, note: '', updatedAt: '' }
+    ]
+
+    const summary = buildMonthlySummaries(
+      [hsbcAcc, fdAcc, lloydsAlias1, lloydsAlias2, halifaxAcc, natwestAcc, rbsAcc],
+      snaps,
+      bals
+    )[0]
+
+    const fscs = computeFscsExposure(summary, 'household')
+    expect(fscs.institutions).toHaveLength(5)
+    expect(fscs.exceededCount).toBe(1)
+    expect(fscs.totalAtRiskPence).toBe(10000_00)
+
+    // Shared licence group shows licence name + both brands
+    const hsbcGroup = fscs.institutions.find((i) => i.institution === 'HSBC UK Bank plc')!
+    expect(hsbcGroup).toBeDefined()
+    expect(hsbcGroup.totalPence).toBe(130000_00)
+    expect(hsbcGroup.overLimitPence).toBe(10000_00)
+    expect(hsbcGroup.status).toBe('exceeded')
+    expect(hsbcGroup.isSharedLicenceGroup).toBe(true)
+    expect(hsbcGroup.brands).toEqual(['HSBC', 'First Direct'])
+
+    // Alias-normalized Lloyds + Lloyds Bank merged into one single-brand group
+    const lloydsGroup = fscs.institutions.find((i) => i.institution === 'Lloyds Bank')!
+    expect(lloydsGroup).toBeDefined()
+    expect(lloydsGroup.totalPence).toBe(80000_00)
+    expect(lloydsGroup.status).toBe('safe')
+    expect(lloydsGroup.isSharedLicenceGroup).toBe(false)
+    expect(lloydsGroup.brands).toEqual(['Lloyds Bank'])
+
+    // Halifax stays separate from Lloyds and shows single-brand display name 'Halifax'
+    const halifaxGroup = fscs.institutions.find((i) => i.institution === 'Halifax')!
+    expect(halifaxGroup).toBeDefined()
+    expect(halifaxGroup.totalPence).toBe(80000_00)
+    expect(halifaxGroup.status).toBe('safe')
+    expect(halifaxGroup.isSharedLicenceGroup).toBe(false)
+    expect(halifaxGroup.brands).toEqual(['Halifax'])
+
+    // NatWest and RBS stay separate
+    const natwestGroup = fscs.institutions.find((i) => i.institution === 'NatWest')!
+    const rbsGroup = fscs.institutions.find((i) => i.institution === 'Royal Bank of Scotland')!
+    expect(natwestGroup.status).toBe('safe')
+    expect(rbsGroup.status).toBe('safe')
+    expect(natwestGroup.totalPence).toBe(80000_00)
+    expect(rbsGroup.totalPence).toBe(80000_00)
   })
 
   it('calculates Emergency Fund Runway in months from liquid UK cash accounts', () => {
@@ -666,5 +765,96 @@ describe('Net Worth, UK Lenses, LTV, Milestones & Forecasting Engine', () => {
     const portfolio = computePropertyPortfolioSummary(props, summaries[1])!
     // Only prop-1 had a previous month (+£2,000); prop-2's £200k shouldn't count as a 1-month gain
     expect(portfolio.totalEquityDeltaPence).toBe(2000_00)
+  })
+
+  it('does not fall back to Debt-Free (All Liabilities) when a debt_payoff milestone targets an excluded or missing account', () => {
+    const activeMortgage = makeAccount('vis-mort', 'Home Mortgage', 'liability', 'Mortgage', 0)
+    const excludedLoan: Account = {
+      ...makeAccount('exc-loan', 'Family Loan', 'liability', 'Personal Loan', 1),
+      excludeFromDashboard: true
+    }
+    const excludedSavings: Account = {
+      ...makeAccount('exc-sav', 'Kids Savings', 'asset', 'Savings', 0),
+      excludeFromDashboard: true
+    }
+
+    const snaps: MonthlySnapshot[] = [
+      { month: '2026-11-01', notes: '', updatedAt: '' },
+      { month: '2026-12-01', notes: '', updatedAt: '' }
+    ]
+    const bals: AccountBalance[] = [
+      { month: '2026-11-01', accountId: 'vis-mort', amountPence: 200000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'vis-mort', amountPence: 199000_00, note: '', updatedAt: '' },
+      { month: '2026-11-01', accountId: 'exc-loan', amountPence: 5000_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'exc-loan', amountPence: 4500_00, note: '', updatedAt: '' },
+      { month: '2026-12-01', accountId: 'exc-sav', amountPence: 10000_00, note: '', updatedAt: '' }
+    ]
+
+    const milestones: Milestone[] = [
+      {
+        id: 'm-exc-debt',
+        title: 'Pay off family loan',
+        targetPence: 0,
+        targetType: 'debt_payoff',
+        targetRef: 'exc-loan',
+        color: '#ef4444',
+        createdAt: ''
+      },
+      {
+        id: 'm-missing-debt',
+        title: 'Pay off closed card',
+        targetPence: 0,
+        targetType: 'debt_payoff',
+        targetRef: 'deleted-acc-id',
+        color: '#ef4444',
+        createdAt: ''
+      },
+      {
+        id: 'm-all-debt',
+        title: 'Totally Debt-Free',
+        targetPence: 0,
+        targetType: 'debt_payoff',
+        targetRef: '',
+        color: '#10b981',
+        createdAt: ''
+      },
+      {
+        id: 'm-exc-acc',
+        title: 'Kids Fund',
+        targetPence: 25000_00,
+        targetType: 'account',
+        targetRef: 'exc-sav',
+        color: '#3b82f6',
+        createdAt: ''
+      }
+    ]
+
+    const statuses = computeMilestoneStatuses(
+      milestones,
+      [activeMortgage, excludedLoan, excludedSavings],
+      snaps,
+      bals
+    )
+
+    const excDebt = statuses.find((s) => s.milestone.id === 'm-exc-debt')!
+    expect(excDebt.targetLabel).toBe('Family Loan (Excluded)')
+    expect(excDebt.targetLabel).not.toBe('Debt-Free (All Liabilities)')
+    expect(excDebt.currentPence).toBe(0)
+    expect(excDebt.isAchieved).toBe(false)
+
+    const missingDebt = statuses.find((s) => s.milestone.id === 'm-missing-debt')!
+    expect(missingDebt.targetLabel).toBe('Removed Account')
+    expect(missingDebt.targetLabel).not.toBe('Debt-Free (All Liabilities)')
+    expect(missingDebt.currentPence).toBe(0)
+    expect(missingDebt.isAchieved).toBe(false)
+
+    const allDebt = statuses.find((s) => s.milestone.id === 'm-all-debt')!
+    expect(allDebt.targetLabel).toBe('Debt-Free (All Liabilities)')
+    expect(allDebt.currentPence).toBe(199000_00)
+
+    const excAcc = statuses.find((s) => s.milestone.id === 'm-exc-acc')!
+    expect(excAcc.targetLabel).toBe('Kids Savings (Excluded)')
+    expect(excAcc.currentPence).toBe(0)
+    expect(excAcc.isAchieved).toBe(false)
   })
 })

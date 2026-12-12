@@ -365,6 +365,7 @@ export interface PinResult {
 
 export interface NetTrackApi {
   platform: string
+  getAppVersion: () => Promise<string>
   getLockStatus: () => Promise<LockStatusPayload>
   lockApp: () => Promise<void>
   getState: () => Promise<AppStatePayload>

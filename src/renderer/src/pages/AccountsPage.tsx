@@ -112,6 +112,7 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
   const actionsMenuRef = useRef<HTMLDivElement | null>(null)
+  const modalRef = useRef<HTMLDivElement | null>(null)
 
   // Modal Form State
   const [formType, setFormType] = useState<AccountType>('asset')
@@ -165,6 +166,26 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [actionsMenuOpen])
+
+  useEffect(() => {
+    if (!modalOpen) return
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // Don't close the modal if an open portaled dropdown (e.g., ProviderPicker) is handling Escape
+      if (document.querySelector('.fixed.z-\\[60\\]')) return
+      if (
+        modalRef.current &&
+        document.activeElement instanceof Node &&
+        document.activeElement !== document.body &&
+        !modalRef.current.contains(document.activeElement)
+      ) {
+        return
+      }
+      setModalOpen(false)
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [modalOpen])
 
   const visibleAccounts = useMemo(
     () => regularAccounts.filter((a) => (showArchived ? true : !a.isArchived)),
@@ -955,8 +976,17 @@ export const AccountsPage: React.FC<AccountsPageProps> = ({
 
       {/* Create / Edit Account Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false)
+          }}
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            ref={modalRef}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl max-h-[92vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between mb-5">
               <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                 {editingAccount ? 'Edit Account' : 'Create Account'}

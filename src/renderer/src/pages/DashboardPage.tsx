@@ -182,21 +182,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     return buildMonthlySummaries(scopedData.accounts, snapshots, scopedData.balances)
   }, [accounts, balances, snapshots, wealthLens, ownerFilter, precomputedOwnerTotalSummaries])
 
+  // Owner-scoped accounts & balances (used for owner-filtered milestones and total summaries fallback)
+  const ownerScoped = useMemo(
+    () => applyScopeFilters(accounts, balances, { wealthLens: 'total', ownerFilter }),
+    [accounts, balances, ownerFilter]
+  )
+
   // Owner-scoped total summaries (so Home Equity, Allowances, Runway & FSCS stay accurate under Liquid lens)
   const ownerTotalSummaries = useMemo(() => {
     if (precomputedOwnerTotalSummaries) return precomputedOwnerTotalSummaries
     if (wealthLens === 'total') return summaries
-    const ownerOnly = applyScopeFilters(accounts, balances, {
-      wealthLens: 'total',
-      ownerFilter
-    })
-    return buildMonthlySummaries(ownerOnly.accounts, snapshots, ownerOnly.balances)
+    return buildMonthlySummaries(ownerScoped.accounts, snapshots, ownerScoped.balances)
   }, [
-    accounts,
-    balances,
+    ownerScoped,
     snapshots,
     wealthLens,
-    ownerFilter,
     summaries,
     precomputedOwnerTotalSummaries
   ])
@@ -269,8 +269,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   }, [rangeFilter, periodComparisons, summaries, activeSummary])
 
   const milestoneStatuses = useMemo(
-    () => computeMilestoneStatuses(milestones, accounts, snapshots, balances),
-    [milestones, accounts, snapshots, balances]
+    () =>
+      computeMilestoneStatuses(
+        milestones,
+        ownerScoped.accounts,
+        snapshots,
+        ownerScoped.balances
+      ),
+    [milestones, ownerScoped, snapshots]
   )
 
   // Compact UK Health Summary metrics (for status strip & attention alerts)
@@ -508,7 +514,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       id: 'fscs-exceeded',
       tone: 'rose',
       icon: ShieldAlert,
-      text: `${formatGBP(fscs.totalAtRiskPence, { showPence: false, privacyMode: settings.privacyMode })} above FSCS £85k deposit protection across ${fscs.exceededCount} ${fscs.exceededCount === 1 ? 'institution' : 'institutions'}`,
+      text: `${formatGBP(fscs.totalAtRiskPence, { showPence: false, privacyMode: settings.privacyMode })} above FSCS £120k deposit protection across ${fscs.exceededCount} ${fscs.exceededCount === 1 ? 'institution' : 'institutions'}`,
       actionLabel: 'Review FSCS',
       onAction: onGoToHealth
     })
@@ -1193,7 +1199,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           </p>
         </button>
 
-        {/* Pill 3: FSCS £85k Deposit Protection */}
+        {/* Pill 3: FSCS £120k Deposit Protection */}
         <button
           type="button"
           onClick={onGoToHealth}
@@ -1219,7 +1225,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                 )}
               </div>
               <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                FSCS £85k Protection
+                FSCS £120k Protection
               </span>
             </div>
             <ChevronRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition shrink-0" />

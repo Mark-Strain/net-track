@@ -14,6 +14,7 @@ import {
   WealthLens
 } from './types'
 import { normalizeMonthKey, parseGBPToPence, shiftMonth } from './currency'
+import { resolveFscsBankingGroup } from './providers'
 
 export function monthDiff(startMonthKey: string, endMonthKey: string): number {
   const start = normalizeMonthKey(startMonthKey)
@@ -1238,6 +1239,7 @@ export function computeMilestoneStatuses(
     liquidScope.balances
   )
   const accountMap = new Map(includedScope.accounts.map((a) => [a.id, a]))
+  const allAccountsById = new Map(accounts.map((a) => [a.id, a]))
 
   return milestones.map((milestone) => {
     let series: Array<{ month: string; valuePence: number }> = []
@@ -1250,22 +1252,34 @@ export function computeMilestoneStatuses(
       series = liquidSummaries.map((s) => ({ month: s.month, valuePence: s.netWorthPence }))
       targetLabel = 'Liquid / Accessible Net Worth'
     } else if (milestone.targetType === 'account') {
-      const acc = accountMap.get(milestone.targetRef)
-      targetLabel = acc ? acc.name : 'Selected Account'
+      const targetRef = milestone.targetRef.trim()
+      const acc = targetRef ? accountMap.get(targetRef) : undefined
       if (acc) {
-        series = buildAccountHistory(acc, balances).map((p) => ({
+        targetLabel = acc.name
+        series = buildAccountHistory(acc, includedScope.balances).map((p) => ({
           month: p.month,
           valuePence: p.amountPence
         }))
+      } else if (targetRef) {
+        const excludedAcc = allAccountsById.get(targetRef)
+        targetLabel = excludedAcc ? `${excludedAcc.name} (Excluded)` : 'Removed Account'
+      } else {
+        targetLabel = 'Selected Account'
       }
     } else if (milestone.targetType === 'debt_payoff') {
-      const acc = milestone.targetRef ? accountMap.get(milestone.targetRef) : undefined
-      if (acc) {
-        targetLabel = `Pay Off ${acc.name}`
-        series = buildAccountHistory(acc, balances).map((p) => ({
-          month: p.month,
-          valuePence: p.amountPence
-        }))
+      const targetRef = milestone.targetRef.trim()
+      if (targetRef) {
+        const acc = accountMap.get(targetRef)
+        if (acc) {
+          targetLabel = `Pay Off ${acc.name}`
+          series = buildAccountHistory(acc, includedScope.balances).map((p) => ({
+            month: p.month,
+            valuePence: p.amountPence
+          }))
+        } else {
+          const excludedAcc = allAccountsById.get(targetRef)
+          targetLabel = excludedAcc ? `${excludedAcc.name} (Excluded)` : 'Removed Account'
+        }
       } else {
         targetLabel = 'Debt-Free (All Liabilities)'
         series = totalSummaries.map((s) => ({
@@ -1544,8 +1558,8 @@ export const UK_LISA_LIMIT_PENCE = 400_000 // £4,000 (sub-limit of £20,000 ISA
 export const UK_LISA_MAX_BONUS_PENCE = 100_000 // £1,000 (25% govt bonus)
 export const UK_DEFAULT_PENSION_LIMIT_PENCE = 6_000_000 // £60,000
 export const UK_PREMIUM_BONDS_CAP_PENCE = 5_000_000 // £50,000 per person
-export const UK_FSCS_SINGLE_LIMIT_PENCE = 8_500_000 // £85,000 per banking group
-export const UK_FSCS_JOINT_LIMIT_PENCE = 17_000_000 // £170,000 for joint / two-person deposits
+export const UK_FSCS_SINGLE_LIMIT_PENCE = 12_000_000 // £120,000 per UK banking licence / group (effective 1 Dec 2025)
+export const UK_FSCS_JOINT_LIMIT_PENCE = 24_000_000 // £240,000 for joint / two-person deposits (effective 1 Dec 2025)
 
 export interface UkTaxYearInfo {
   taxYear: string // e.g. '2026/27'
@@ -1749,6 +1763,8 @@ export interface FscsInstitutionExposure {
   utilizationPercent: number
   status: 'safe' | 'approaching' | 'exceeded'
   accountNames: string[]
+  brands: string[]
+  isSharedLicenceGroup: boolean
 }
 
 export interface FscsExposureSummary {
@@ -1759,9 +1775,12 @@ export interface FscsExposureSummary {
 }
 
 /**
- * Groups UK cash deposit accounts (Current Account, Savings, Cash ISA) by institution
- * and evaluates exposure against the £85,000 FSCS deposit protection limit (£170,000 for joint/two-person).
- * Note: Premium Bonds (NS&I) are 100% HM Treasury backed and excluded from FSCS deposit caps.
+ * Groups UK cash deposit accounts (Current Account, Savings, Cash ISA) by PRA/FSCS banking licence
+ * (normalizing provider aliases and merging brands that share a banking licence) and evaluates
+ * exposure against the £120,000 FSCS deposit protection limit (£240,000 for joint/two-person,
+ * effective 1 Dec 2025).
+ * Note: NS&I deposits (including Premium Bonds, Direct Saver & Direct ISA) are 100% HM Treasury
+ * backed and excluded from FSCS deposit caps.
  */
 export function computeFscsExposure(
   activeSummary: MonthlySummary | null,
@@ -1774,7 +1793,9 @@ export function computeFscsExposure(
   const groups = new Map<
     string,
     {
-      displayName: string
+      groupName: string
+      brands: string[]
+      brandKeys: Set<string>
       totalPence: number
       owners: Set<Account['owner']>
       accountNames: string[]
@@ -1789,15 +1810,25 @@ export function computeFscsExposure(
     const inst = row.account.institution.trim()
     if (!inst) continue
 
-    const key = inst.toLowerCase()
-    const existing = groups.get(key)
+    const resolved = resolveFscsBankingGroup(inst)
+    // NS&I is 100% HM Treasury backed, not subject to the FSCS deposit cap
+    if (resolved.groupKey === 'nsandi') continue
+
+    const brandKey = resolved.brandName.toLowerCase()
+    const existing = groups.get(resolved.groupKey)
     if (existing) {
       existing.totalPence += row.effectiveCurrentPence
       existing.owners.add(row.account.owner)
       existing.accountNames.push(row.account.name)
+      if (!existing.brandKeys.has(brandKey)) {
+        existing.brandKeys.add(brandKey)
+        existing.brands.push(resolved.brandName)
+      }
     } else {
-      groups.set(key, {
-        displayName: inst,
+      groups.set(resolved.groupKey, {
+        groupName: resolved.groupName,
+        brands: [resolved.brandName],
+        brandKeys: new Set([brandKey]),
         totalPence: row.effectiveCurrentPence,
         owners: new Set([row.account.owner]),
         accountNames: [row.account.name]
@@ -1828,8 +1859,11 @@ export function computeFscsExposure(
       approachingCount++
     }
 
+    const isSharedLicenceGroup = g.brands.length > 1
+    const institution = isSharedLicenceGroup ? g.groupName : g.brands[0]
+
     institutions.push({
-      institution: g.displayName,
+      institution,
       totalPence: g.totalPence,
       limitPence,
       isJointLimit,
@@ -1837,7 +1871,9 @@ export function computeFscsExposure(
       headroomPence,
       utilizationPercent,
       status,
-      accountNames: g.accountNames
+      accountNames: g.accountNames,
+      brands: g.brands,
+      isSharedLicenceGroup
     })
   }
 

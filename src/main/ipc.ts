@@ -1,4 +1,5 @@
 import {
+  app,
   BrowserWindow,
   dialog,
   ipcMain,
@@ -79,6 +80,8 @@ export function registerIpcHandlers(
       throw new Error('NetTrack is locked.')
     }
   }
+
+  ipcMain.handle('nettrack:getAppVersion', () => app.getVersion())
 
   ipcMain.handle('nettrack:getLockStatus', (): LockStatusPayload => {
     const settings = repo.getSettings()
@@ -336,6 +339,11 @@ export function registerIpcHandlers(
       }
       const raw = readFileSync(res.filePaths[0], 'utf-8')
       const parsed = parseJsonBackup(raw)
+      try {
+        repo.createPreRestoreSafetyBackup()
+      } catch {
+        // Ignore pre-restore safety backup errors so explicit restore is never blocked
+      }
       const state = repo.replaceWithBackup(parsed)
       return {
         success: true,

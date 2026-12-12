@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Layers, Pencil, StickyNote, Users } from 'lucide-react'
 import {
   Account,
@@ -169,6 +169,10 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
     initialValue: string
   } | null>(null)
 
+  useEffect(() => {
+    setEditingCell(null)
+  }, [ownerFilter, wealthLens])
+
   const hasMultiOwnerAccounts = useMemo(
     () =>
       accounts.some(
@@ -245,8 +249,14 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
     )
   }
 
+  const isJointEditBlocked = (acc: Account) =>
+    ownerFilter !== 'household' && acc.owner === 'joint'
+
+  const canInlineEdit = (acc: Account) =>
+    cellMode === 'balance' && !settings.privacyMode && !isJointEditBlocked(acc)
+
   const startInlineEdit = (month: string, acc: Account) => {
-    if (cellMode !== 'balance' || settings.privacyMode) return
+    if (!canInlineEdit(acc)) return
     const raw = rawBalanceLookup.get(`${month}::${acc.id}`)
     setEditingCell({
       month,
@@ -288,20 +298,35 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
 
     const row = rowLookup.get(`${month}::${acc.id}`)
     const noteText = row?.note ?? ''
+    const editable = canInlineEdit(acc)
+    const jointBlocked = isJointEditBlocked(acc)
 
     if (!row || row.currentPence === null) {
       return (
-        <span className="text-slate-300 dark:text-slate-700 group-hover/cell:text-emerald-500 transition">
+        <span
+          className={`text-slate-300 dark:text-slate-700 ${
+            editable ? 'group-hover/cell:text-emerald-500 transition' : ''
+          }`}
+        >
           —
         </span>
       )
     }
 
     if (cellMode === 'balance') {
+      const balanceTitle = jointBlocked
+        ? noteText
+          ? `Note: ${noteText} — Switch Owner filter to Household (100%) to edit joint account balances inline`
+          : undefined
+        : noteText
+          ? `Note: ${noteText}`
+          : !settings.privacyMode
+            ? 'Click to edit £ balance inline'
+            : undefined
       return (
         <span
           className="inline-flex items-center justify-end gap-1 font-medium text-slate-800 dark:text-slate-200"
-          title={noteText ? `Note: ${noteText}` : 'Click to edit £ balance inline'}
+          title={balanceTitle}
         >
           {noteText && <StickyNote className="w-2.5 h-2.5 text-amber-500 shrink-0" />}
           <span>
@@ -407,19 +432,26 @@ export const MatrixPage: React.FC<MatrixPageProps> = ({
           privacyMode={settings.privacyMode}
         />
       </td>
-      {months.map((m) => (
-        <td
-          key={m.month}
-          onClick={() => startInlineEdit(m.month, acc)}
-          className={`group/cell px-4 py-2.5 text-right whitespace-nowrap ${
-            cellMode === 'balance' && !settings.privacyMode
-              ? 'cursor-pointer hover:bg-emerald-500/8'
-              : ''
-          }`}
-        >
-          {renderAccountCell(m.month, acc)}
-        </td>
-      ))}
+      {months.map((m) => {
+        const editable = canInlineEdit(acc)
+        const jointBlocked = isJointEditBlocked(acc)
+        return (
+          <td
+            key={m.month}
+            onClick={editable ? () => startInlineEdit(m.month, acc) : undefined}
+            title={
+              jointBlocked
+                ? 'Switch Owner filter to Household (100%) to edit joint account balances inline'
+                : undefined
+            }
+            className={`group/cell px-4 py-2.5 text-right whitespace-nowrap ${
+              editable ? 'cursor-pointer hover:bg-emerald-500/8' : ''
+            }`}
+          >
+            {renderAccountCell(m.month, acc)}
+          </td>
+        )
+      })}
     </tr>
   )
 

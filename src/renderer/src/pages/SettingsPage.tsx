@@ -24,6 +24,7 @@ interface SettingsPageProps {
   windowsHelloAvailable: boolean
   biometricProvider: BiometricProvider
   settings: AppSettings
+  appVersion?: string
   accountCount: number
   snapshotCount: number
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>
@@ -40,6 +41,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   windowsHelloAvailable,
   biometricProvider,
   settings,
+  appVersion,
   accountCount,
   snapshotCount,
   onUpdateSettings,
@@ -55,6 +57,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   } | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [confirmDemo, setConfirmDemo] = useState(false)
+  const [confirmRestoreJson, setConfirmRestoreJson] = useState(false)
   const [essentialExpensesInput, setEssentialExpensesInput] = useState(() =>
     settings.monthlyEssentialExpensesPence > 0
       ? penceToInputString(settings.monthlyEssentialExpensesPence)
@@ -117,142 +120,215 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       : 'Allow unlocking NetTrack with Windows Hello fingerprint, face, or device PIN'
 
   const handleChooseBackupFolder = async () => {
-    const res = await window.api.chooseBackupFolder()
-    if (res.canceled) return
-    if (res.state) onStateUpdated(res.state)
-    setStatusMessage({
-      tone: 'success',
-      text: `Automatic backup folder updated to ${res.folderPath}`
-    })
+    try {
+      const res = await window.api.chooseBackupFolder()
+      if (res.canceled) return
+      if (res.state) onStateUpdated(res.state)
+      setStatusMessage({
+        tone: 'success',
+        text: `Automatic backup folder updated to ${res.folderPath}`
+      })
+    } catch (err) {
+      setStatusMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update backup folder.'
+      })
+    }
   }
 
   const handleRunAutoBackupNow = async () => {
-    const res = await window.api.runAutoBackupNow()
-    if (res.state) onStateUpdated(res.state)
-    if (res.success) {
-      setStatusMessage({
-        tone: 'success',
-        text: `Rolling backup written to ${res.filePath}`
-      })
-    } else {
+    try {
+      const res = await window.api.runAutoBackupNow()
+      if (res.state) onStateUpdated(res.state)
+      if (res.success) {
+        setStatusMessage({
+          tone: 'success',
+          text: `Rolling backup written to ${res.filePath}`
+        })
+      } else {
+        setStatusMessage({
+          tone: 'error',
+          text: res.error ?? 'Failed to run automatic backup.'
+        })
+      }
+    } catch (err) {
       setStatusMessage({
         tone: 'error',
-        text: res.error ?? 'Failed to run automatic backup.'
+        text: err instanceof Error ? err.message : 'Failed to run automatic backup.'
       })
     }
   }
 
   const handlePinAction = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (pinMode === 'remove') {
-      const res = await window.api.clearPinLock(currentPin)
+    try {
+      if (pinMode === 'remove') {
+        const res = await window.api.clearPinLock(currentPin)
+        if (res.success && res.state) {
+          onStateUpdated(res.state)
+          setPinMode('idle')
+          setCurrentPin('')
+          setStatusMessage({ tone: 'success', text: 'App PIN lock removed.' })
+        } else {
+          setStatusMessage({ tone: 'error', text: res.error ?? 'Could not remove PIN.' })
+        }
+        return
+      }
+
+      const trimmedNewPin = newPin.trim()
+      if (trimmedNewPin.length < 4 || trimmedNewPin.length > 16) {
+        setStatusMessage({ tone: 'error', text: 'PIN must be between 4 and 16 characters.' })
+        return
+      }
+      if (newPin !== confirmPin) {
+        setStatusMessage({ tone: 'error', text: 'New PIN and confirmation do not match.' })
+        return
+      }
+
+      const res = await window.api.setPinLock(
+        newPin,
+        pinMode === 'change' ? currentPin : undefined
+      )
       if (res.success && res.state) {
         onStateUpdated(res.state)
         setPinMode('idle')
         setCurrentPin('')
-        setStatusMessage({ tone: 'success', text: 'App PIN lock removed.' })
+        setNewPin('')
+        setConfirmPin('')
+        setStatusMessage({
+          tone: 'success',
+          text: pinMode === 'change' ? 'App PIN updated.' : 'App PIN lock enabled!'
+        })
       } else {
-        setStatusMessage({ tone: 'error', text: res.error ?? 'Could not remove PIN.' })
+        setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to save PIN.' })
       }
-      return
-    }
-
-    if (newPin.trim().length < 4) {
-      setStatusMessage({ tone: 'error', text: 'PIN must be at least 4 characters.' })
-      return
-    }
-    if (newPin !== confirmPin) {
-      setStatusMessage({ tone: 'error', text: 'New PIN and confirmation do not match.' })
-      return
-    }
-
-    const res = await window.api.setPinLock(
-      newPin,
-      pinMode === 'change' ? currentPin : undefined
-    )
-    if (res.success && res.state) {
-      onStateUpdated(res.state)
-      setPinMode('idle')
-      setCurrentPin('')
-      setNewPin('')
-      setConfirmPin('')
+    } catch (err) {
       setStatusMessage({
-        tone: 'success',
-        text: pinMode === 'change' ? 'App PIN updated.' : 'App PIN lock enabled!'
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update PIN settings.'
       })
-    } else {
-      setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to save PIN.' })
     }
   }
 
   const handleExportJson = async () => {
-    const res = await window.api.exportJsonBackup()
-    if (res.canceled) return
-    if (res.success) {
-      setStatusMessage({ tone: 'success', text: `JSON backup saved to ${res.filePath}` })
-    } else {
-      setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to export JSON backup.' })
+    try {
+      const res = await window.api.exportJsonBackup()
+      if (res.canceled) return
+      if (res.success) {
+        setStatusMessage({ tone: 'success', text: `JSON backup saved to ${res.filePath}` })
+      } else {
+        setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to export JSON backup.' })
+      }
+    } catch (err) {
+      setStatusMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to export JSON backup.'
+      })
     }
   }
 
   const handleImportJson = async () => {
-    const res = await window.api.importJsonBackup()
-    if (res.canceled) return
-    if (res.success) {
-      await onStateReplaced()
+    try {
+      const res = await window.api.importJsonBackup()
+      if (res.canceled) return
+      if (res.success) {
+        if (res.state) {
+          onStateUpdated(res.state)
+        } else {
+          await onStateReplaced()
+        }
+        setConfirmRestoreJson(false)
+        setStatusMessage({
+          tone: 'success',
+          text: `Restored ${res.importedAccounts} accounts and ${res.importedMonths} monthly snapshots.`
+        })
+      } else {
+        setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to restore JSON backup.' })
+      }
+    } catch (err) {
       setStatusMessage({
-        tone: 'success',
-        text: `Restored ${res.importedAccounts} accounts and ${res.importedMonths} monthly snapshots.`
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to restore JSON backup.'
       })
-    } else {
-      setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to restore JSON backup.' })
     }
   }
 
   const handleExportCsv = async (mode: 'wide' | 'long') => {
-    const res = await window.api.exportCsv(mode)
-    if (res.canceled) return
-    if (res.success) {
-      setStatusMessage({ tone: 'success', text: `CSV exported to ${res.filePath}` })
-    } else {
-      setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to export CSV.' })
+    try {
+      const res = await window.api.exportCsv(mode)
+      if (res.canceled) return
+      if (res.success) {
+        setStatusMessage({ tone: 'success', text: `CSV exported to ${res.filePath}` })
+      } else {
+        setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to export CSV.' })
+      }
+    } catch (err) {
+      setStatusMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to export CSV.'
+      })
     }
   }
 
   const handleImportCsv = async () => {
-    const res = await window.api.importCsv()
-    if (res.canceled) return
-    if (res.success) {
-      await onStateReplaced()
+    try {
+      const res = await window.api.importCsv()
+      if (res.canceled) return
+      if (res.success) {
+        if (res.state) {
+          onStateUpdated(res.state)
+        } else {
+          await onStateReplaced()
+        }
+        setStatusMessage({
+          tone: 'success',
+          text: `Imported ${res.importedBalances} £ balance entries across ${res.importedMonths} months (${res.importedAccounts} new accounts created).`
+        })
+      } else {
+        setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to import CSV.' })
+      }
+    } catch (err) {
       setStatusMessage({
-        tone: 'success',
-        text: `Imported ${res.importedBalances} £ balance entries across ${res.importedMonths} months (${res.importedAccounts} new accounts created).`
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to import CSV.'
       })
-    } else {
-      setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to import CSV.' })
     }
   }
 
   const handleDownloadTemplate = async () => {
-    const res = await window.api.exportCsvTemplate()
-    if (res.canceled) return
-    if (res.success) {
-      setStatusMessage({ tone: 'success', text: `CSV template saved to ${res.filePath}` })
-    } else {
-      setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to save template.' })
+    try {
+      const res = await window.api.exportCsvTemplate()
+      if (res.canceled) return
+      if (res.success) {
+        setStatusMessage({ tone: 'success', text: `CSV template saved to ${res.filePath}` })
+      } else {
+        setStatusMessage({ tone: 'error', text: res.error ?? 'Failed to save template.' })
+      }
+    } catch (err) {
+      setStatusMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to save template.'
+      })
     }
   }
 
   return (
     <div className="p-6 lg:p-8 max-w-4xl mx-auto space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-          Backup, Security &amp; Settings
-        </h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Manage automatic rolling backups, {biometricIntroLabel}, CSV/JSON portability, and GBP
-          display preferences.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Backup, Security &amp; Settings
+          </h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Manage automatic rolling backups, {biometricIntroLabel}, CSV/JSON portability, and GBP
+            display preferences.
+          </p>
+        </div>
+        {appVersion && (
+          <span className="inline-flex items-center px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            NetTrack v{appVersion}
+          </span>
+        )}
       </div>
 
       {statusMessage && (
@@ -473,6 +549,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   ? 'Change your local PIN'
                   : 'Enter your current PIN to disable App Lock'}
             </p>
+            {pinMode === 'set' && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-500" />
+                <span>
+                  Your PIN is one-way <code className="font-mono">scrypt</code>-hashed locally and
+                  cannot be recovered if forgotten. Keep a copy somewhere safe.
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(pinMode === 'change' || pinMode === 'remove') && (
                 <input
@@ -489,7 +574,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <input
                     type="password"
                     required
-                    placeholder="New PIN (min 4 chars)"
+                    placeholder="New PIN (4–16 chars)"
                     value={newPin}
                     onChange={(e) => setNewPin(e.target.value)}
                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs text-slate-900 dark:text-white"
@@ -737,24 +822,50 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 balances, and notes.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={handleExportJson}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleImportJson}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Restore JSON</span>
-              </button>
-            </div>
+            {!confirmRestoreJson ? (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Export JSON</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmRestoreJson(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Restore JSON</span>
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2.5">
+                <p className="text-xs text-amber-800 dark:text-amber-200">
+                  Restoring a JSON backup replaces all current accounts, properties, milestones, and
+                  snapshots (an automatic safety backup is saved first).
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleImportJson}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold transition"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Choose Backup File…</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestoreJson(false)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/80 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* CSV Import / Export Card */}

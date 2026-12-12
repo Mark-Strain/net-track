@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { openSqliteDatabase } from '../src/main/db/connection'
 import { NetTrackRepository } from '../src/main/db/repository'
 import { performRollingAutoBackup } from '../src/main/services/autoBackup'
@@ -429,5 +429,161 @@ describe('SQLite Repository, Milestones, Security & Rolling Backups', () => {
     expect(reimported.balances[0].note).toBe('Kept note')
 
     db.close()
+  })
+
+  it('rejects unrelated JSON and malformed account or balance entries in parseJsonBackup', () => {
+    expect(() => parseJsonBackup('null')).toThrow(/expected a JSON object/i)
+    expect(() => parseJsonBackup('[]')).toThrow(/expected a JSON object/i)
+    expect(() => parseJsonBackup('"hello"')).toThrow(/expected a JSON object/i)
+
+    // Missing or wrong app marker
+    expect(() => parseJsonBackup(JSON.stringify({ accounts: [], balances: [] }))).toThrow(
+      'Invalid NetTrack backup file: unrecognized format (missing app: "net-track").'
+    )
+    expect(() =>
+      parseJsonBackup(JSON.stringify({ app: 'other-app', accounts: [], balances: [] }))
+    ).toThrow('Invalid NetTrack backup file: unrecognized format (missing app: "net-track").')
+
+    // Missing accounts/balances arrays
+    expect(() =>
+      parseJsonBackup(JSON.stringify({ app: 'net-track', accounts: [] }))
+    ).toThrow(/missing accounts or balances arrays/i)
+
+    // Malformed account entries
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [null],
+          balances: []
+        })
+      )
+    ).toThrow(/malformed account entry at index 0/i)
+
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [{ id: '  ', name: 'Savings' }],
+          balances: []
+        })
+      )
+    ).toThrow(/malformed account entry at index 0/i)
+
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [{ id: 'a1', name: '' }],
+          balances: []
+        })
+      )
+    ).toThrow(/malformed account entry at index 0/i)
+
+    // Malformed balance entries
+    const validAccount = { id: 'a1', name: 'Savings' }
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [validAccount],
+          balances: ['bad-entry']
+        })
+      )
+    ).toThrow(/malformed balance entry at index 0/i)
+
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [validAccount],
+          balances: [{ month: '2026-12-01', accountId: 'a1', amountPence: '1000' }]
+        })
+      )
+    ).toThrow(/malformed balance entry at index 0/i)
+
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [validAccount],
+          balances: [{ month: '', accountId: 'a1', amountPence: 1000 }]
+        })
+      )
+    ).toThrow(/malformed balance entry at index 0/i)
+
+    expect(() =>
+      parseJsonBackup(
+        JSON.stringify({
+          app: 'net-track',
+          accounts: [validAccount],
+          balances: [{ month: '2026-12-01', accountId: '', amountPence: 1000 }]
+        })
+      )
+    ).toThrow(/malformed balance entry at index 0/i)
+  })
+
+  it('cancels pending debounced auto-backups on clearAllData and replaceWithBackup and supports pre-restore safety backups', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'nettrack-autobackup-race-'))
+    const dbPath = join(tempDir, 'test.sqlite')
+    const backupDir = join(tempDir, 'backups')
+    const db = openSqliteDatabase(dbPath)
+    vi.useFakeTimers()
+
+    try {
+      const repo = new NetTrackRepository(db, dbPath)
+      repo.updateSettings({ autoBackupEnabled: true, autoBackupDir: backupDir })
+
+      // Empty DB should skip pre-restore safety backup
+      expect(repo.createPreRestoreSafetyBackup().success).toBe(false)
+
+      const acc = repo.createAccount({ name: 'Current', type: 'asset', category: 'Current Account' })
+        .accounts[0]
+
+      // Schedules a 3000ms debounced auto-backup
+      repo.saveMonthlySnapshot({
+        month: '2026-12-01',
+        entries: [{ accountId: acc.id, amountPence: 5000_00 }]
+      })
+
+      // Clearing all data should cancel the pending stale auto-backup
+      repo.clearAllData()
+      await vi.advanceTimersByTimeAsync(5000)
+
+      expect(() => readdirSync(backupDir)).toThrow()
+
+      // Schedule another debounced auto-backup, then immediately replaceWithBackup
+      const acc2 = repo.createAccount({ name: 'ISA', type: 'asset', category: 'Cash ISA' })
+        .accounts[0]
+      repo.saveMonthlySnapshot({
+        month: '2026-12-01',
+        entries: [{ accountId: acc2.id, amountPence: 12000_00 }]
+      })
+
+      // Pre-restore safety backup should capture the current non-empty state
+      const safetyRes = repo.createPreRestoreSafetyBackup()
+      expect(safetyRes.success).toBe(true)
+      const beforeRestoreFiles = readdirSync(backupDir).filter((f) =>
+        f.startsWith('net-track-auto-')
+      )
+      expect(beforeRestoreFiles).toHaveLength(1)
+
+      // Replacing with backup cancels the pending debounced auto-backup from saveMonthlySnapshot
+      repo.replaceWithBackup({
+        accounts: [acc2],
+        snapshots: [],
+        balances: []
+      })
+      await vi.advanceTimersByTimeAsync(5000)
+
+      const afterRestoreFiles = readdirSync(backupDir).filter((f) =>
+        f.startsWith('net-track-auto-')
+      )
+      expect(afterRestoreFiles).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+      db.close()
+      rmSync(tempDir, { recursive: true, force: true })
+    }
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "net-track",
-  "version": "1.1.1",
+  "version": "1.0.0",
   "description": "Monthly GBP (£) Net Worth & Account Balance Tracker Desktop Application",
   "main": "./out/main/index.js",
   "author": "NetTrack",
@@ -21,12 +21,7 @@
     "release:minor": "npm version minor -m \"chore(release): v%s\" && git push --follow-tags",
     "release:major": "npm version major -m \"chore(release): v%s\" && git push --follow-tags"
   },
-  "dependencies": {
-    "lucide-react": "^0.475.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "recharts": "^2.15.1"
-  },
+  "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.13.5",
     "@types/react": "^19.0.10",
@@ -36,8 +31,12 @@
     "electron": "^35.0.0",
     "electron-builder": "^25.1.8",
     "electron-vite": "^3.1.0",
+    "lucide-react": "^0.475.0",
     "postcss": "^8.5.3",
     "rcedit": "^5.0.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "recharts": "^2.15.1",
     "rollup": "npm:@rollup/wasm-node@^4.69.2",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
