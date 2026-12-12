@@ -1,6 +1,7 @@
 appId: com.nettrack.desktop
 productName: NetTrack
 afterPack: build/afterPack.cjs
+publish: null
 directories:
   buildResources: build
   output: dist
