@@ -15,13 +15,14 @@ import {
   Fingerprint,
   ShieldCheck
 } from 'lucide-react'
-import { AppSettings, AppStatePayload } from '@shared/types'
+import { AppSettings, AppStatePayload, BiometricProvider } from '@shared/types'
 import { parseGBPToPence, penceToInputString } from '@shared/currency'
 
 interface SettingsPageProps {
   dbPath: string
   defaultBackupDir: string
   windowsHelloAvailable: boolean
+  biometricProvider: BiometricProvider
   settings: AppSettings
   accountCount: number
   snapshotCount: number
@@ -37,6 +38,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   dbPath,
   defaultBackupDir,
   windowsHelloAvailable,
+  biometricProvider,
   settings,
   accountCount,
   snapshotCount,
@@ -74,6 +76,45 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [confirmPin, setConfirmPin] = useState('')
 
   const effectiveBackupDir = settings.autoBackupDir.trim() || defaultBackupDir
+
+  const isMac =
+    typeof window !== 'undefined' &&
+    (window.api?.platform
+      ? window.api.platform === 'darwin'
+      : /mac/i.test(navigator.platform || ''))
+  const privacyShortcut = isMac ? '⌘⇧H' : 'Ctrl+Shift+H'
+  const lockShortcut = isMac ? '⌘⇧L' : 'Ctrl+Shift+L'
+
+  const biometricIntroLabel =
+    biometricProvider === 'touch-id'
+      ? 'PIN / Touch ID app lock'
+      : biometricProvider === 'windows-hello'
+        ? 'PIN / Windows Hello app lock'
+        : 'PIN / biometric app lock'
+
+  const lockSectionHeading =
+    biometricProvider === 'touch-id'
+      ? 'App PIN & Touch ID Lock'
+      : biometricProvider === 'windows-hello'
+        ? 'App PIN & Windows Hello Lock'
+        : 'App PIN Lock'
+
+  const lockSectionSubtitle =
+    biometricProvider === 'touch-id'
+      ? 'Require a local scrypt-hashed PIN or Touch ID prompt on launch'
+      : biometricProvider === 'windows-hello'
+        ? 'Require a local scrypt-hashed PIN or Windows Hello prompt on launch'
+        : 'Require a local scrypt-hashed PIN on launch'
+
+  const biometricToggleTitle =
+    biometricProvider === 'touch-id'
+      ? 'Touch ID Biometric Unlock'
+      : 'Windows Hello Biometric / PIN Unlock'
+
+  const biometricToggleDescription =
+    biometricProvider === 'touch-id'
+      ? 'Allow unlocking NetTrack with macOS Touch ID'
+      : 'Allow unlocking NetTrack with Windows Hello fingerprint, face, or device PIN'
 
   const handleChooseBackupFolder = async () => {
     const res = await window.api.chooseBackupFolder()
@@ -209,8 +250,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           Backup, Security &amp; Settings
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Manage automatic rolling backups, PIN / Windows Hello app lock, CSV/JSON portability, and
-          GBP display preferences.
+          Manage automatic rolling backups, {biometricIntroLabel}, CSV/JSON portability, and GBP
+          display preferences.
         </p>
       </div>
 
@@ -294,7 +335,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   Privacy Mode
                 </p>
                 <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-mono text-slate-500">
-                  Ctrl + Shift + H
+                  {privacyShortcut}
                 </kbd>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -368,18 +409,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       </div>
 
-      {/* App Security: PIN & Windows Hello Lock */}
+      {/* App Security: PIN & Biometric Lock */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-emerald-500" />
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                App PIN &amp; Windows Hello Lock
+                {lockSectionHeading}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Require a local scrypt-hashed PIN or Windows Hello prompt on launch
-              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{lockSectionSubtitle}</p>
             </div>
           </div>
 
@@ -392,7 +431,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 transition"
                 >
                   <Lock className="w-3.5 h-3.5" />
-                  <span>Lock Now (Ctrl+Shift+L)</span>
+                  <span>Lock Now ({lockShortcut})</span>
                 </button>
                 <button
                   type="button"
@@ -499,10 +538,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   <Fingerprint className="w-4 h-4 text-sky-500 shrink-0" />
                   <div>
                     <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                      Windows Hello Biometric / PIN Unlock
+                      {biometricToggleTitle}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Allow unlocking NetTrack with Windows Hello fingerprint, face, or device PIN
+                      {biometricToggleDescription}
                     </p>
                   </div>
                 </div>
@@ -559,7 +598,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Writes a timestamped JSON snapshot every time you save monthly balances (point to
-                OneDrive, Dropbox, or an external drive for cloud redundancy)
+                iCloud Drive, OneDrive, Dropbox, or an external drive for cloud redundancy)
               </p>
             </div>
           </div>

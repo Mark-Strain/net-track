@@ -30,8 +30,8 @@ import { normalizeMonthKey } from '../../shared/currency'
 import { computeDealEndDate, computeDealLengthMonths } from '../../shared/calculations'
 import { migrateLegacyPropertyAccounts, withTransaction } from './connection'
 import {
+  getBiometricProvider,
   hashPinCodeAsync,
-  isWindowsHelloSupportedPlatform,
   verifyPinCodeAsync
 } from '../services/security'
 import {
@@ -137,6 +137,7 @@ export class NetTrackRepository {
   }
 
   getState(): AppStatePayload {
+    const biometricProvider = getBiometricProvider()
     return {
       accounts: this.listAccounts(),
       properties: this.listProperties(),
@@ -147,7 +148,8 @@ export class NetTrackRepository {
       settings: this.getSettings(),
       dbPath: this.dbPath,
       defaultBackupDir: this.defaultBackupDir,
-      windowsHelloAvailable: isWindowsHelloSupportedPlatform()
+      windowsHelloAvailable: biometricProvider !== null,
+      biometricProvider
     }
   }
 

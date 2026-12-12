@@ -1,20 +1,24 @@
 import React, { useState } from 'react'
 import { Fingerprint, Lock, PoundSterling, ShieldAlert, Unlock } from 'lucide-react'
+import { BiometricProvider } from '@shared/types'
 
 interface LockScreenProps {
   windowsHelloAvailable: boolean
   windowsHelloEnabled: boolean
+  biometricProvider: BiometricProvider
   onUnlocked: () => void
 }
 
 export const LockScreen: React.FC<LockScreenProps> = ({
   windowsHelloAvailable,
   windowsHelloEnabled,
+  biometricProvider,
   onUnlocked
 }) => {
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const biometricName = biometricProvider === 'touch-id' ? 'Touch ID' : 'Windows Hello'
 
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -64,7 +68,9 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">NetTrack is Locked</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Enter your local PIN{windowsHelloAvailable && windowsHelloEnabled ? ' or use Windows Hello' : ''} to view your £ balances.
+            Enter your local PIN
+            {windowsHelloAvailable && windowsHelloEnabled ? ` or use ${biometricName}` : ''} to view
+            your £ balances.
           </p>
         </div>
 
@@ -104,7 +110,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition"
             >
               <Fingerprint className="w-4 h-4 text-sky-500" />
-              <span>Unlock with Windows Hello</span>
+              <span>Unlock with {biometricName}</span>
             </button>
           </div>
         )}

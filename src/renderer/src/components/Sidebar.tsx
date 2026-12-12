@@ -59,6 +59,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onUpdateSettings,
   onLockApp
 }) => {
+  const isMac =
+    typeof window !== 'undefined' &&
+    (window.api?.platform
+      ? window.api.platform === 'darwin'
+      : /mac/i.test(navigator.platform || ''))
+  const privacyShortcut = isMac ? '⌘⇧H' : 'Ctrl+Shift+H'
+  const lockShortcut = isMac ? '⌘⇧L' : 'Ctrl+Shift+L'
+
   const navItems: Array<{
     id: NavTab
     label: string
@@ -221,7 +229,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="grid grid-cols-2 gap-2">
           <button
             onClick={() => onUpdateSettings({ privacyMode: !settings.privacyMode })}
-            title="Toggle Privacy Mode (Ctrl+Shift+H)"
+            title={`Toggle Privacy Mode (${privacyShortcut})`}
             className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border transition ${
               settings.privacyMode
                 ? 'bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300'
@@ -260,11 +268,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {settings.hasPinLock && (
           <button
             onClick={onLockApp}
-            title="Lock App Now (Ctrl+Shift+L)"
+            title={`Lock App Now (${lockShortcut})`}
             className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
           >
             <Lock className="w-3.5 h-3.5 shrink-0" />
-            <span>Lock NetTrack (Ctrl+Shift+L)</span>
+            <span>Lock NetTrack ({lockShortcut})</span>
           </button>
         )}
       </div>

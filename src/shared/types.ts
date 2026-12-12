@@ -6,6 +6,8 @@ export type OwnerFilter = 'household' | 'me' | 'partner'
 
 export type WealthLens = 'total' | 'liquid' | 'ex_property'
 
+export type BiometricProvider = 'windows-hello' | 'touch-id' | null
+
 export const ASSET_CATEGORIES = [
   'Current Account',
   'Savings',
@@ -276,6 +278,7 @@ export interface AppStatePayload {
   dbPath: string
   defaultBackupDir: string
   windowsHelloAvailable: boolean
+  biometricProvider: BiometricProvider
 }
 
 export interface AccountMoMRow {
@@ -350,6 +353,7 @@ export interface LockStatusPayload {
   hasPinLock: boolean
   windowsHelloAvailable: boolean
   windowsHelloEnabled: boolean
+  biometricProvider: BiometricProvider
   theme: 'dark' | 'light'
 }
 
@@ -360,6 +364,7 @@ export interface PinResult {
 }
 
 export interface NetTrackApi {
+  platform: string
   getLockStatus: () => Promise<LockStatusPayload>
   lockApp: () => Promise<void>
   getState: () => Promise<AppStatePayload>

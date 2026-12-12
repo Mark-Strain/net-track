@@ -1,4 +1,13 @@
-import { BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import {
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  shell,
+  type OpenDialogOptions,
+  type OpenDialogReturnValue,
+  type SaveDialogOptions,
+  type SaveDialogReturnValue
+} from 'electron'
 import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname } from 'path'
 import { NetTrackRepository } from './db/repository'
@@ -11,7 +20,7 @@ import {
   serializeStateToJson
 } from './services/importExport'
 import {
-  isWindowsHelloSupportedPlatform,
+  getBiometricProvider,
   promptWindowsHelloVerification
 } from './services/security'
 import {
@@ -37,6 +46,26 @@ function getLocalIsoDate(now: Date = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+function showOpenDialogSafe(
+  win: BrowserWindow | null,
+  options: OpenDialogOptions
+): Promise<OpenDialogReturnValue> {
+  if (win && !win.isDestroyed()) {
+    return dialog.showOpenDialog(win, options)
+  }
+  return dialog.showOpenDialog(options)
+}
+
+function showSaveDialogSafe(
+  win: BrowserWindow | null,
+  options: SaveDialogOptions
+): Promise<SaveDialogReturnValue> {
+  if (win && !win.isDestroyed()) {
+    return dialog.showSaveDialog(win, options)
+  }
+  return dialog.showSaveDialog(options)
+}
+
 export function registerIpcHandlers(
   repo: NetTrackRepository,
   getMainWindow: () => BrowserWindow | null
@@ -56,11 +85,13 @@ export function registerIpcHandlers(
     if (!settings.hasPinLock) {
       isSessionLocked = false
     }
+    const biometricProvider = getBiometricProvider()
     return {
       isLocked: isSessionLocked && settings.hasPinLock,
       hasPinLock: settings.hasPinLock,
-      windowsHelloAvailable: isWindowsHelloSupportedPlatform(),
+      windowsHelloAvailable: biometricProvider !== null,
       windowsHelloEnabled: settings.windowsHelloEnabled,
+      biometricProvider,
       theme: settings.theme
     }
   })
@@ -159,7 +190,7 @@ export function registerIpcHandlers(
   ipcMain.handle('nettrack:chooseBackupFolder', async () => {
     assertUnlocked()
     const win = getMainWindow()
-    const res = await dialog.showOpenDialog(win ?? undefined!, {
+    const res = await showOpenDialogSafe(win, {
       title: 'Choose Automatic Rolling Backup Folder',
       defaultPath: repo.getEffectiveBackupDir() || undefined,
       properties: ['openDirectory', 'createDirectory']
@@ -239,7 +270,7 @@ export function registerIpcHandlers(
   ipcMain.handle('nettrack:verifyWindowsHello', async () => {
     const settings = repo.getSettings()
     if (!settings.hasPinLock || !settings.windowsHelloEnabled) {
-      return { verified: false, error: 'Windows Hello unlock is not enabled.' }
+      return { verified: false, error: 'Biometric unlock is not enabled.' }
     }
     const res = await promptWindowsHelloVerification()
     if (res.verified) {
@@ -272,7 +303,7 @@ export function registerIpcHandlers(
       assertUnlocked()
       const win = getMainWindow()
       const today = getLocalIsoDate()
-      const res = await dialog.showSaveDialog(win ?? undefined!, {
+      const res = await showSaveDialogSafe(win, {
         title: 'Export NetTrack JSON Backup',
         defaultPath: `net-track-backup-${today}.json`,
         filters: [{ name: 'JSON Backup', extensions: ['json'] }]
@@ -295,7 +326,7 @@ export function registerIpcHandlers(
     try {
       assertUnlocked()
       const win = getMainWindow()
-      const res = await dialog.showOpenDialog(win ?? undefined!, {
+      const res = await showOpenDialogSafe(win, {
         title: 'Restore NetTrack JSON Backup',
         properties: ['openFile'],
         filters: [{ name: 'JSON Backup', extensions: ['json'] }]
@@ -329,7 +360,7 @@ export function registerIpcHandlers(
         const win = getMainWindow()
         const today = getLocalIsoDate()
         const suffix = mode === 'wide' ? 'matrix' : 'ledger'
-        const res = await dialog.showSaveDialog(win ?? undefined!, {
+        const res = await showSaveDialogSafe(win, {
           title: 'Export NetTrack CSV',
           defaultPath: `net-track-${suffix}-${today}.csv`,
           filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
@@ -353,7 +384,7 @@ export function registerIpcHandlers(
     try {
       assertUnlocked()
       const win = getMainWindow()
-      const res = await dialog.showSaveDialog(win ?? undefined!, {
+      const res = await showSaveDialogSafe(win, {
         title: 'Save CSV Import Template',
         defaultPath: 'net-track-import-template.csv',
         filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]
@@ -375,7 +406,7 @@ export function registerIpcHandlers(
     try {
       assertUnlocked()
       const win = getMainWindow()
-      const res = await dialog.showOpenDialog(win ?? undefined!, {
+      const res = await showOpenDialogSafe(win, {
         title: 'Import Balances from CSV',
         properties: ['openFile'],
         filters: [{ name: 'CSV Spreadsheet', extensions: ['csv'] }]

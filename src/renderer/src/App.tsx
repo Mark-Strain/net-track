@@ -67,6 +67,7 @@ export const App: React.FC = () => {
         hasPinLock: next.settings.hasPinLock,
         windowsHelloAvailable: next.windowsHelloAvailable,
         windowsHelloEnabled: next.settings.windowsHelloEnabled,
+        biometricProvider: next.biometricProvider,
         theme: next.settings.theme
       })
     } catch (err) {
@@ -116,6 +117,7 @@ export const App: React.FC = () => {
       hasPinLock: state.settings.hasPinLock,
       windowsHelloAvailable: state.windowsHelloAvailable,
       windowsHelloEnabled: state.settings.windowsHelloEnabled,
+      biometricProvider: state.biometricProvider,
       theme: state.settings.theme
     })
   }, [
@@ -123,7 +125,8 @@ export const App: React.FC = () => {
     state?.settings.hasPinLock,
     state?.settings.windowsHelloEnabled,
     state?.settings.theme,
-    state?.windowsHelloAvailable
+    state?.windowsHelloAvailable,
+    state?.biometricProvider
   ])
 
   const lockNow = useCallback(async () => {
@@ -134,6 +137,7 @@ export const App: React.FC = () => {
         hasPinLock: state.settings.hasPinLock,
         windowsHelloAvailable: state.windowsHelloAvailable,
         windowsHelloEnabled: state.settings.windowsHelloEnabled,
+        biometricProvider: state.biometricProvider,
         theme: state.settings.theme
       })
     }
@@ -155,7 +159,7 @@ export const App: React.FC = () => {
     setFocusedPropertyId(null)
   }, [])
 
-  // Keyboard shortcuts: Ctrl+Shift+H (Toggle Privacy Mode) & Ctrl+Shift+L (Lock App)
+  // Keyboard shortcuts: Ctrl+Shift+H / ⌘⇧H (Toggle Privacy Mode) & Ctrl+Shift+L / ⌘⇧L (Lock App)
   const hasState = state !== null
   const hasPinLock = state?.settings.hasPinLock ?? false
   const autoLockMinutes = state?.settings.autoLockMinutes ?? 0
@@ -353,6 +357,7 @@ export const App: React.FC = () => {
         windowsHelloEnabled={
           state?.settings.windowsHelloEnabled ?? lockMeta?.windowsHelloEnabled ?? false
         }
+        biometricProvider={state?.biometricProvider ?? lockMeta?.biometricProvider ?? null}
         onUnlocked={() => {
           setIsLocked(false)
           refreshState()
@@ -579,6 +584,7 @@ export const App: React.FC = () => {
               dbPath={state.dbPath}
               defaultBackupDir={state.defaultBackupDir}
               windowsHelloAvailable={state.windowsHelloAvailable}
+              biometricProvider={state.biometricProvider}
               settings={state.settings}
               accountCount={state.accounts.length}
               snapshotCount={state.snapshots.length}

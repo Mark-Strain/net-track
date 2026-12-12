@@ -1,6 +1,33 @@
 import { randomBytes, scrypt, scryptSync, timingSafeEqual } from 'crypto'
 import { execFile } from 'child_process'
+import { createRequire } from 'module'
 import { promisify } from 'util'
+import type { BiometricProvider } from '../../shared/types'
+
+export interface ElectronSystemPreferencesLike {
+  canPromptTouchID?: () => boolean
+  promptTouchID?: (reason: string) => Promise<void>
+}
+
+function getElectronSystemPreferences(): ElectronSystemPreferencesLike | null {
+  try {
+    const req = typeof require === 'function' ? require : createRequire(import.meta.url)
+    const electronMod: unknown = req('electron')
+    if (
+      electronMod &&
+      typeof electronMod === 'object' &&
+      'systemPreferences' in electronMod
+    ) {
+      const sp = (electronMod as { systemPreferences?: unknown }).systemPreferences
+      if (sp && typeof sp === 'object') {
+        return sp as ElectronSystemPreferencesLike
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
 
 const scryptAsync = promisify(scrypt)
 
@@ -56,23 +83,71 @@ export async function verifyPinCodeAsync(
   }
 }
 
+export function getBiometricProvider(
+  platform: NodeJS.Platform = process.platform,
+  systemPreferences?: ElectronSystemPreferencesLike | null
+): BiometricProvider {
+  if (platform === 'win32') {
+    return 'windows-hello'
+  }
+  if (platform === 'darwin') {
+    const sp =
+      systemPreferences !== undefined ? systemPreferences : getElectronSystemPreferences()
+    try {
+      return sp?.canPromptTouchID?.() === true ? 'touch-id' : null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
 export function isWindowsHelloSupportedPlatform(): boolean {
-  return process.platform === 'win32'
+  return getBiometricProvider() !== null
 }
 
 /**
- * Prompts Windows Hello (PIN / Fingerprint / Face) via the built-in WinRT UserConsentVerifier API.
- * Falls back cleanly with an explanatory error if Windows Hello is not configured on the machine.
+ * Prompts platform biometric authentication:
+ * - Windows: Windows Hello (PIN / Fingerprint / Face) via WinRT UserConsentVerifier.
+ * - macOS: Touch ID via Electron systemPreferences.promptTouchID.
+ * Falls back cleanly with an explanatory error if biometric unlock is unavailable.
  */
-export function promptWindowsHelloVerification(): Promise<{
+export async function promptWindowsHelloVerification(
+  platform: NodeJS.Platform = process.platform,
+  systemPreferences?: ElectronSystemPreferencesLike | null
+): Promise<{
   verified: boolean
   error?: string
 }> {
-  if (process.platform !== 'win32') {
-    return Promise.resolve({
+  if (platform === 'darwin') {
+    const sp =
+      systemPreferences !== undefined ? systemPreferences : getElectronSystemPreferences()
+    try {
+      if (!sp?.canPromptTouchID?.() || typeof sp.promptTouchID !== 'function') {
+        return {
+          verified: false,
+          error: 'Touch ID is not available on this Mac. Please enter your PIN.'
+        }
+      }
+      await sp.promptTouchID('unlock NetTrack')
+      return { verified: true }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '')
+      if (/cancel/i.test(msg)) {
+        return { verified: false, error: 'Touch ID verification was canceled.' }
+      }
+      return {
+        verified: false,
+        error: 'Touch ID verification did not complete. Please enter your PIN.'
+      }
+    }
+  }
+
+  if (platform !== 'win32') {
+    return {
       verified: false,
-      error: 'Windows Hello is only available on Windows.'
-    })
+      error: 'Biometric unlock is not available on this platform.'
+    }
   }
 
   const psScript = `

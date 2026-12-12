@@ -13,7 +13,8 @@ if (isDev) {
 }
 
 function createWindow(): void {
-  const devIconPath = join(__dirname, '../../build/icon.ico')
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+  const iconPath = join(__dirname, '../../build', iconFile)
   mainWindow = new BrowserWindow({
     width: 1380,
     height: 880,
@@ -25,7 +26,7 @@ function createWindow(): void {
     title: isDev
       ? 'NetTrack (Dev) — Monthly £ Net Worth Tracker'
       : 'NetTrack — Monthly £ Net Worth Tracker',
-    ...(existsSync(devIconPath) ? { icon: devIconPath } : {}),
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -36,6 +37,10 @@ function createWindow(): void {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -64,14 +69,29 @@ if (!gotTheLock) {
   app.quit()
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.focus()
+    } else if (app.isReady()) {
+      createWindow()
     }
   })
 
   app.whenReady().then(() => {
-    app.setAppUserModelId(isDev ? 'com.nettrack.desktop.dev' : 'com.nettrack.desktop')
+    if (process.platform === 'win32') {
+      app.setAppUserModelId(isDev ? 'com.nettrack.desktop.dev' : 'com.nettrack.desktop')
+    }
+
+    if (process.platform === 'darwin' && isDev && app.dock) {
+      const dockIconPath = join(__dirname, '../../build/icon.png')
+      if (existsSync(dockIconPath)) {
+        try {
+          app.dock.setIcon(dockIconPath)
+        } catch {
+          // Ignore dock icon errors in dev
+        }
+      }
+    }
 
     const customDbPath = process.env['NETTRACK_DB_PATH']
     const dbPath = customDbPath || join(app.getPath('userData'), 'net-track.sqlite')

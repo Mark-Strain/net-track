@@ -14,6 +14,7 @@ import {
 } from '../shared/types'
 
 const api: NetTrackApi = {
+  platform: process.platform,
   getLockStatus: () => ipcRenderer.invoke('nettrack:getLockStatus'),
   lockApp: () => ipcRenderer.invoke('nettrack:lockApp'),
   getState: () => ipcRenderer.invoke('nettrack:getState'),
