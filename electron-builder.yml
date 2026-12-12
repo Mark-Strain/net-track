@@ -53,5 +53,5 @@ mac:
         - arm64
         - x64
 dmg:
-  title: ${productName} ${version}
+  title: ${productName} ${version}${arch}
   artifactName: ${name}-${version}-${arch}.${ext}
